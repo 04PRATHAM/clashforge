@@ -34,10 +34,10 @@ export class BattleRenderer3D {
   private camCurY = 3.2;
   private camCurZ = 15.5;
 
-  constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build'] }) {
+  constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build'] }, viewport: { w: number; h: number } = { w: 1200, h: 675 }) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(1200, 675, false);
+    this.renderer.setSize(viewport.w, viewport.h, false);
     this.renderer.shadowMap.enabled = true;
     this.    renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -51,8 +51,12 @@ export class BattleRenderer3D {
     this.scene.environmentIntensity = 0.55;
     pmremGenerator.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 120);
-    this.camera.position.set(0, 3.6, 15.5);
+    const aspect = Math.max(0.01, viewport.w / Math.max(1, viewport.h));
+    // Pull the camera slightly further back on narrow/mobile screens so both
+    // fighters stay fully visible in frame.
+    const camZ = aspect < 1.2 ? 18.5 : 15.5;
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 120);
+    this.camera.position.set(0, 3.6, camZ);
 
     this.arena3d = new ArenaScene3D(this.scene, snap.arena);
     this.p1Model = new FighterModel3D(snap.p1Build);
@@ -63,7 +67,7 @@ export class BattleRenderer3D {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(1200, 675),
+      new THREE.Vector2(viewport.w, viewport.h),
       0.18, // tight subtle strength
       0.22, // tight radius
       1.25  // strict HDR threshold

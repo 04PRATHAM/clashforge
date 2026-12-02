@@ -66,15 +66,26 @@ export const BattleScreen: React.FC<Props> = ({
   });
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const [portrait, setPortrait] = useState(window.innerHeight > window.innerWidth);
 
   useEffect(() => {
+    const updateViewport = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+      setPortrait(window.innerHeight > window.innerWidth);
+    };
     const checkTouch = () => {
       const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 860;
       setIsTouchDevice(hasTouch);
     };
+    updateViewport();
     checkTouch();
-    window.addEventListener('resize', checkTouch);
-    return () => window.removeEventListener('resize', checkTouch);
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', updateViewport);
+    };
   }, []);
 
   useEffect(() => {
@@ -89,7 +100,7 @@ export const BattleScreen: React.FC<Props> = ({
         arena: ARENAS[arenaId],
         p1Build,
         p2Build,
-      });
+      }, viewport);
     } catch {
       renderer3d = null;
     }
@@ -168,10 +179,44 @@ export const BattleScreen: React.FC<Props> = ({
   const p2Pct = (hud.p2Hp / Math.max(1, hud.p2MaxHp)) * 100;
 
   return (
-    <div className="cf-battle-shell">
-      {/* Skewed Fighting-Game Top HUD */}
-      <div style={{ width: '100%', maxWidth: 1200, marginBottom: 8 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 14, alignItems: 'center' }}>
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        width: '100vw',
+        height: '100dvh',
+        overflow: 'hidden',
+        userSelect: 'none',
+        touchAction: 'none',
+        background: '#040509',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      {/* Skewed Fighting-Game Top HUD (absolute top, never scrolls) */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 8,
+          left: 0,
+          right: 0,
+          width: '100%',
+          maxWidth: 1200,
+          margin: '0 auto',
+          zIndex: 20,
+          pointerEvents: 'none',
+        }}
+      >
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr auto 1fr',
+            gap: 14,
+            alignItems: 'center',
+            marginLeft: 'auto',
+            marginRight: 'auto',
+          }}
+        >
           {/* P1 Skewed Bar */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: 4 }}>
@@ -179,7 +224,6 @@ export const BattleScreen: React.FC<Props> = ({
               <span style={{ fontWeight: 700 }}>{hud.p1Hp} / {hud.p1MaxHp}</span>
             </div>
             <div className="cf-hp-track">
-              {/* Delayed trailing white/crimson damage bar */}
               <div
                 style={{
                   position: 'absolute',
@@ -207,7 +251,6 @@ export const BattleScreen: React.FC<Props> = ({
                 ))}
               </div>
             </div>
-            {/* Shadow Energy Bar */}
             <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
               <div style={{ flex: 1, height: 6, background: '#0b1020', borderRadius: 99, overflow: 'hidden' }}>
                 <div
@@ -316,13 +359,58 @@ export const BattleScreen: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Arena 3D WebGL + 2D HUD Overlay Frame */}
-      <div className="cf-arena-frame">
-        <canvas ref={glCanvasRef} width={1200} height={675} className="cf-arena-canvas" />
+      {/* Portrait advice banner (playable in portrait; non-blocking) */}
+      {portrait && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 64,
+            left: 0,
+            right: 0,
+            zIndex: 16,
+            display: 'flex',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            className="cf-panel"
+            style={{
+              padding: '6px 12px',
+              fontSize: '0.72rem',
+              fontWeight: 800,
+              color: '#ffd166',
+              borderColor: 'rgba(255,209,102,0.45)',
+              opacity: 0.92,
+              boxShadow: '0 0 16px rgba(255,209,102,0.25)',
+            }}
+          >
+            Rotate phone to Landscape for best view
+          </div>
+        </div>
+      )}
+
+      {/* Arena 3D WebGL + 2D HUD Overlay Frame — full viewport, no scroll/clip */}
+      <div
+        className="cf-arena-frame"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          maxWidth: 'none',
+          maxHeight: 'none',
+          borderRadius: 0,
+          border: 'none',
+          boxShadow: 'none',
+          background: '#040509',
+        }}
+      >
+        <canvas ref={glCanvasRef} width={viewport.w} height={viewport.h} className="cf-arena-canvas" />
         <canvas
           ref={canvasRef}
-          width={1200}
-          height={675}
+          width={viewport.w}
+          height={viewport.h}
           className="cf-arena-canvas"
           style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
         />
@@ -410,111 +498,169 @@ export const BattleScreen: React.FC<Props> = ({
             </div>
           </div>
         )}
-      </div>
 
-      {/* Streamlined Bottom Controls & Special Cooldowns */}
-      <div
-        style={{
-          width: '100%',
-          maxWidth: 1200,
-          marginTop: 8,
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 8,
-        }}
-      >
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <div className="cf-panel" style={{ padding: '6px 10px', fontSize: '0.72rem' }}>
-            <kbd>J</kbd> Weapon • <kbd>K</kbd> Kick • <kbd>J+K</kbd> Break • <kbd>Shift</kbd> Dash
-          </div>
-          {p1Build.abilities.map((abId, idx) => {
-            const cd = hud.p1Cooldowns[idx];
-            const keys = ['L', '→+L', '↓+L'];
-            return (
-              <div
-                key={abId}
-                className="cf-panel"
-                style={{
-                  padding: '6px 10px',
-                  fontSize: '0.72rem',
-                  borderColor: cd <= 0 ? 'var(--cyan)' : 'rgba(148,163,184,0.2)',
-                  opacity: cd <= 0 ? 1 : 0.65,
-                }}
-              >
-                <kbd>{keys[idx]}</kbd> {ABILITIES[abId].shortName}{' '}
-                <strong style={{ color: cd <= 0 ? '#06d6a0' : '#ffd166' }}>
-                  {cd <= 0 ? 'READY' : `${cd.toFixed(1)}s`}
-                </strong>
+        {/* Translucent floating touch HUD — corners only, never blocks center of arena */}
+        {showTouch && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              pointerEvents: 'none',
+              zIndex: 22,
+            }}
+          >
+            {/* Bottom-Left: movement pads */}
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 12,
+                left: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: 7,
+                pointerEvents: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button className="cf-touch-btn" {...bindTouch('left')}>◀</button>
+                <button className="cf-touch-btn" {...bindTouch('right')}>▶</button>
               </div>
-            );
-          })}
-        </div>
+              <button className="cf-touch-btn" {...bindTouch('jump')}>JUMP</button>
+            </div>
 
-        <button
-          className={`cf-btn ${hud.p1Ult >= 100 ? 'cf-btn-gold' : 'cf-btn-ghost'}`}
-          disabled={hud.p1Ult < 100}
-          style={{
-            padding: '6px 14px',
-            fontSize: '0.72rem',
-            boxShadow: hud.p1Ult >= 100 ? '0 0 18px rgba(255, 209, 102, 0.55)' : undefined,
-          }}
-          onClick={() => {
-            engineRef.current?.setTouchButton('awakening', true);
-            setTimeout(() => engineRef.current?.setTouchButton('awakening', false), 80);
-          }}
-        >
-          <Flame size={14} /> {hud.p1Ult >= 100 ? 'SPACE: AWAKEN NOW!' : `AWAKEN ${hud.p1Ult}%`}
-        </button>
+            {/* Bottom-Right: ergonomic action arc */}
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 10,
+                right: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-end',
+                gap: 7,
+                pointerEvents: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className="cf-touch-btn"
+                  style={{ borderColor: '#ff1e56', minWidth: 46 }}
+                  {...bindTouch('attack')}
+                >
+                  ATK
+                </button>
+                <button
+                  className="cf-touch-btn"
+                  style={{ borderColor: '#ffd166', minWidth: 46 }}
+                  {...bindTouch('heavy')}
+                >
+                  BRK
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className="cf-touch-btn"
+                  style={{ borderColor: '#00f0ff', minWidth: 44 }}
+                  {...bindTouch('sp1')}
+                >
+                  M1
+                </button>
+                <button
+                  className="cf-touch-btn"
+                  style={{ borderColor: '#00f0ff', minWidth: 44 }}
+                  {...bindTouch('sp2')}
+                >
+                  M2
+                </button>
+                <button
+                  className="cf-touch-btn"
+                  style={{ borderColor: '#00f0ff', minWidth: 44 }}
+                  {...bindTouch('sp3')}
+                >
+                  M3
+                </button>
+              </div>
+              <button
+                className={`cf-touch-btn ${hud.p1Ult >= 100 ? 'cf-btn-gold' : 'cf-btn-ghost'}`}
+                style={{
+                  borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
+                  background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.5)',
+                  minWidth: 52,
+                }}
+                {...bindTouch('awakening')}
+              >
+                ULT
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Streamlined Mobile Touch Controls */}
-      {showTouch && (
+      {/* Bottom controls only when touch overlay is NOT active (desktop) */}
+      {!showTouch && (
         <div
           style={{
+            position: 'absolute',
+            bottom: 10,
+            left: 0,
+            right: 0,
             width: '100%',
             maxWidth: 1200,
-            marginTop: 12,
+            margin: '0 auto',
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: 12,
-            padding: '0 6px',
+            gap: 8,
+            pointerEvents: 'auto',
+            zIndex: 21,
           }}
         >
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button className="cf-touch-btn" {...bindTouch('left')}>◀</button>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              <button className="cf-touch-btn" {...bindTouch('jump')}>JUMP</button>
-              <button className="cf-touch-btn" {...bindTouch('crouch')}>LOW</button>
-              <button className="cf-touch-btn" {...bindTouch('dash')}>DASH</button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="cf-panel" style={{ padding: '6px 10px', fontSize: '0.72rem' }}>
+              <kbd>J</kbd> Weapon • <kbd>K</kbd> Kick • <kbd>J+K</kbd> Break • <kbd>Shift</kbd> Dash
             </div>
-            <button className="cf-touch-btn" {...bindTouch('right')}>▶</button>
+            {p1Build.abilities.map((abId, idx) => {
+              const cd = hud.p1Cooldowns[idx];
+              const keys = ['L', '→+L', '↓+L'];
+              return (
+                <div
+                  key={abId}
+                  className="cf-panel"
+                  style={{
+                    padding: '6px 10px',
+                    fontSize: '0.72rem',
+                    borderColor: cd <= 0 ? 'var(--cyan)' : 'rgba(148,163,184,0.2)',
+                    opacity: cd <= 0 ? 1 : 0.65,
+                  }}
+                >
+                  <kbd>{keys[idx]}</kbd> {ABILITIES[abId].shortName}{' '}
+                  <strong style={{ color: cd <= 0 ? '#06d6a0' : '#ffd166' }}>
+                    {cd <= 0 ? 'READY' : `${cd.toFixed(1)}s`}
+                  </strong>
+                </div>
+              );
+            })}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 52px)', gap: 8 }}>
-            <button className="cf-touch-btn" style={{ borderColor: '#ffd166' }} {...bindTouch('sp1')}>SP1</button>
-            <button className="cf-touch-btn" style={{ borderColor: '#ffd166' }} {...bindTouch('sp2')}>SP2</button>
-            <button className="cf-touch-btn" style={{ borderColor: '#ffd166' }} {...bindTouch('sp3')}>SP3</button>
-            <button className="cf-touch-btn" style={{ borderColor: '#ff1e56' }} {...bindTouch('attack')}>WPN</button>
-            <button className="cf-touch-btn" style={{ borderColor: '#00f0ff' }} {...bindTouch('kick')}>KICK</button>
-            <button className="cf-touch-btn" style={{ borderColor: '#ff6b00' }} {...bindTouch('heavy')}>BRK</button>
-            <button
-              className="cf-touch-btn"
-              style={{
-                gridColumn: '1 / -1',
-                width: '100%',
-                borderRadius: 12,
-                height: 40,
-                borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
-                background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.7)',
-              }}
-              {...bindTouch('awakening')}
-            >
-              AWAKEN
-            </button>
-          </div>
+          <button
+            className={`cf-btn ${hud.p1Ult >= 100 ? 'cf-btn-gold' : 'cf-btn-ghost'}`}
+            disabled={hud.p1Ult < 100}
+            style={{
+              padding: '6px 14px',
+              fontSize: '0.72rem',
+              boxShadow: hud.p1Ult >= 100 ? '0 0 18px rgba(255, 209, 102, 0.55)' : undefined,
+            }}
+            onClick={() => {
+              engineRef.current?.setTouchButton('awakening', true);
+              setTimeout(() => engineRef.current?.setTouchButton('awakening', false), 80);
+            }}
+          >
+            <Flame size={14} /> {hud.p1Ult >= 100 ? 'SPACE: AWAKEN NOW!' : `AWAKEN ${hud.p1Ult}%`}
+          </button>
         </div>
       )}
     </div>
