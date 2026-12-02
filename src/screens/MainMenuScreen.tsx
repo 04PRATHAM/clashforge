@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   ChevronRight,
@@ -32,6 +32,25 @@ export const MainMenuScreen: React.FC<Props> = ({
   onToggleSound,
   onNavigate,
 }) => {
+  const [visits, setVisits] = useState(0);
+
+  useEffect(() => {
+    const key = 'clashforge_visits';
+    let n = 0;
+    try {
+      n = Number(localStorage.getItem(key)) || 0;
+    } catch {
+      n = 0;
+    }
+    n += 1;
+    try {
+      localStorage.setItem(key, String(n));
+    } catch {
+      // storage may be blocked/quota-full
+    }
+    setVisits(n);
+  }, []);
+
   const handleSelect = (screen: ScreenId) => {
     audioEngine.unlock();
     audioEngine.playUiClick();
@@ -118,6 +137,18 @@ export const MainMenuScreen: React.FC<Props> = ({
             }}
           >
             ASTRA &amp; CYBER
+          </div>
+          <div
+            style={{
+              fontSize: '0.68rem',
+              fontWeight: 800,
+              color: '#ffd166',
+              marginBottom: 10,
+              letterSpacing: '0.1em',
+              textShadow: '0 2px 8px rgba(0,0,0,0.9)',
+            }}
+          >
+            Visitors: {visits}
           </div>
 
           <h1

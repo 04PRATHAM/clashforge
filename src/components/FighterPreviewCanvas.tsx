@@ -269,7 +269,7 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
         if (!enable3d || !isDraggingRef.current) return;
         const dx = e.clientX - lastXRef.current;
         lastXRef.current = e.clientX;
-        dragRotRef.current += dx * 0.015;
+        dragRotRef.current += dx * 0.022;
       }}
       onPointerUp={() => {
         isDraggingRef.current = false;
@@ -285,6 +285,7 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
         display: 'block',
         margin: '0 auto',
         cursor: enable3d ? 'grab' : 'default',
+        touchAction: 'none',
       }}
     />
   );

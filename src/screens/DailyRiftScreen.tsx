@@ -36,7 +36,7 @@ export const DailyRiftScreen: React.FC<Props> = ({
   const arenaDef = ARENAS[daily.arena];
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 32 }}>
+    <div className="cf-viewport">
       <header className="cf-header-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
@@ -66,7 +66,7 @@ export const DailyRiftScreen: React.FC<Props> = ({
         </button>
       </header>
 
-      <div className="cf-page" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
+      <div className="cf-viewport-scroll" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
         <div className="cf-panel cf-panel-gold" style={{ padding: 20, textAlign: 'center' }}>
           <span className="cf-tag cf-tag-gold">
             <Flame size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />

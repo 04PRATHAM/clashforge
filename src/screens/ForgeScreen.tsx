@@ -146,7 +146,18 @@ export const ForgeScreen: React.FC<Props> = ({
   const nextRole = ROLE_LIST[(roleBrowseIdx + 1) % ROLE_LIST.length];
 
   return (
-    <div className="cf-armory-shell">
+    <div
+      className="cf-armory-shell"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        width: '100%',
+        height: '100dvh',
+        overflow: 'hidden',
+        userSelect: 'none',
+        touchAction: 'none',
+      }}
+    >
       <div className="cf-armory-floor" />
 
       {/* Minimalist Top Game Armory Bar */}
@@ -207,8 +218,15 @@ export const ForgeScreen: React.FC<Props> = ({
         </div>
       </header>
 
-      {/* Main 3-Column Shadow Fight 3 Armory Stage */}
-      <div className="cf-armory-grid">
+        {/* Main 3-Column Shadow Fight 3 Armory Stage (single layout — right panel scrolls internally, page never scrolls) */}
+        <div
+          className="cf-armory-grid"
+          style={{
+            overflowY: 'auto',
+            height: '100%',
+            paddingBottom: 40,
+          }}
+        >
         {/* 1. Far Left: Vertical Equipment Slot Dock */}
         <nav className="cf-slot-dock" aria-label="Armory Slots">
           {(

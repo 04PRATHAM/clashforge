@@ -12,7 +12,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 295,
     baseDefense: 0.16,
     basePower: 1.02,
-    jumpPower: 640,
+    jumpPower: 700,
     width: 48,
     height: 92,
     silhouette: {
@@ -36,7 +36,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 245,
     baseDefense: 0.2,
     basePower: 1.14,
-    jumpPower: 590,
+    jumpPower: 650,
     width: 58,
     height: 102,
     silhouette: {
@@ -60,7 +60,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 385,
     baseDefense: 0.05,
     basePower: 0.98,
-    jumpPower: 690,
+    jumpPower: 750,
     width: 40,
     height: 88,
     silhouette: {
@@ -84,7 +84,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 330,
     baseDefense: 0.08,
     basePower: 1.05,
-    jumpPower: 670,
+    jumpPower: 730,
     width: 42,
     height: 90,
     silhouette: {
@@ -108,7 +108,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 340,
     baseDefense: 0.1,
     basePower: 1.02,
-    jumpPower: 660,
+    jumpPower: 720,
     width: 44,
     height: 90,
     silhouette: {
@@ -132,7 +132,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 335,
     baseDefense: 0.12,
     basePower: 1.06,
-    jumpPower: 665,
+    jumpPower: 725,
     width: 45,
     height: 92,
     silhouette: {
@@ -156,7 +156,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 270,
     baseDefense: 0.15,
     basePower: 1.12,
-    jumpPower: 625,
+    jumpPower: 685,
     width: 56,
     height: 104,
     silhouette: {
@@ -180,7 +180,7 @@ export const ROLES: Record<RoleId, RoleDefinition> = {
     baseSpeed: 405,
     baseDefense: 0.04,
     basePower: 1.0,
-    jumpPower: 715,
+    jumpPower: 770,
     width: 38,
     height: 86,
     silhouette: {

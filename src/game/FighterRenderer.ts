@@ -481,9 +481,14 @@ export function drawDetailedWeapon(
       const spin = Date.now() * 0.015;
       ctx.translate(0, -24);
       ctx.rotate(spin);
-      ctx.fillStyle = '#0c0f18';
+      // Golden-orange plasma chakram body
+      ctx.fillStyle = '#1a0f05';
       ctx.beginPath();
       ctx.arc(0, 0, 17, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.arc(0, 0, 10, 0, Math.PI * 2);
       ctx.fill();
 
       glowEdge(() => {

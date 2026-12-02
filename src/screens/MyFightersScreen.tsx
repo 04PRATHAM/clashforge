@@ -57,7 +57,7 @@ export const MyFightersScreen: React.FC<Props> = ({
   };
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 32 }}>
+    <div className="cf-viewport">
       <header className="cf-header-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
@@ -81,7 +81,7 @@ export const MyFightersScreen: React.FC<Props> = ({
         </button>
       </header>
 
-      <div className="cf-page">
+      <div className="cf-viewport-scroll">
         {fighters.length === 0 ? (
           <div className="cf-panel" style={{ padding: 32, textAlign: 'center' }}>
             <p style={{ color: 'var(--text-muted)' }}>No saved warriors yet.</p>

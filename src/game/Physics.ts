@@ -44,23 +44,35 @@ export function stepFighterPhysics(
     f.vx *= Math.pow(0.18, dt);
   }
 
-  // Platform one-way landing collision
+  // Platform one-way landing collision (swept: catches fast falls / tunneling)
   f.grounded = false;
   f.onPlatform = false;
   if (f.vy >= 0) {
     for (const plat of arena.platforms) {
       const halfW = role.width * 0.45;
-      if (
-        f.x + halfW > plat.x &&
-        f.x - halfW < plat.x + plat.w &&
-        prevY <= plat.y + 6 &&
-        f.y >= plat.y
-      ) {
+      const xOverlap = f.x + halfW > plat.x && f.x - halfW < plat.x + plat.w;
+      // Character was at or above platform top last frame and is at/below it now
+      const crossedDown = prevY <= plat.y + 2 && f.y >= plat.y;
+      if (xOverlap && crossedDown) {
         f.y = plat.y;
         f.vy = 0;
         f.grounded = true;
         f.onPlatform = true;
         break;
+      }
+    }
+    // Safety net: if already tunneled below a platform top, snap back up to it
+    if (!f.grounded) {
+      for (const plat of arena.platforms) {
+        const halfW = role.width * 0.45;
+        const xOverlap = f.x + halfW > plat.x && f.x - halfW < plat.x + plat.w;
+        if (xOverlap && f.y > plat.y && f.y < plat.y + plat.h + 8) {
+          f.y = plat.y;
+          f.vy = 0;
+          f.grounded = true;
+          f.onPlatform = true;
+          break;
+        }
       }
     }
   }

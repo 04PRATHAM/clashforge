@@ -21,6 +21,7 @@ export class BattleRenderer3D {
 
   private projMeshes = new Map<string, THREE.Object3D>();
   private tetherMeshes = new Map<string, THREE.Line>();
+  private chakramTrails = new Map<string, THREE.Line>(); // glowing light-trail ribbon behind the chakram
   private zoneMeshes = new Map<string, THREE.Object3D>();
   private fxMeshes: Array<{ mesh: THREE.Object3D; life: number; maxLife: number }> = [];
   private ringPool: THREE.Mesh[] = [];
@@ -149,6 +150,7 @@ export class BattleRenderer3D {
         anim: f.anim,
         animTime: f.animTime,
         attackProgress,
+        attackPhase: f.attackPhase,
         attackVariant: f.attackVariant,
         awakening: f.awakeningTimer > 0,
         hitFlash: f.hitFlash,
@@ -271,6 +273,30 @@ export class BattleRenderer3D {
       mesh.position.set(wx, wy, 0);
       if (p.kind === 'chakram') {
         mesh.rotation.z = snap.elapsed * 20;
+        // Glowing light-trail ribbon behind the chakram (tapering, additive)
+        let trail = this.chakramTrails.get(p.id);
+        if (!trail) {
+          const tGeo = new THREE.BufferGeometry();
+          const tMat = new THREE.LineBasicMaterial({
+            color: new THREE.Color(p.color),
+            transparent: true,
+            opacity: 0.55,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          trail = new THREE.Line(tGeo, tMat);
+          trail.frustumCulled = false;
+          this.scene.add(trail);
+          this.chakramTrails.set(p.id, trail);
+        }
+        const pts = p.trail.map((pt) => new THREE.Vector3(toWorldX(pt.x, arena.width), toWorldY(pt.y, arena.groundY), 0.05));
+        if (pts.length > 1) {
+          const geo = new THREE.BufferGeometry().setFromPoints(pts);
+          (trail.material as THREE.LineBasicMaterial).color.set(p.color);
+          trail.geometry = geo;
+        } else {
+          trail.visible = false;
+        }
       } else if (p.kind === 'brahmastra') {
         mesh.rotation.x = snap.elapsed * 14;
       } else if (p.kind !== 'arrow' && p.kind !== 'railgun_beam' && p.kind !== 'shockwave') {
@@ -299,6 +325,14 @@ export class BattleRenderer3D {
       if (!activeProjIds.has(id)) {
         this.scene.remove(mesh);
         this.projMeshes.delete(id);
+        // Dispose chakram light-trail ribbon
+        const trail = this.chakramTrails.get(id);
+        if (trail) {
+          this.scene.remove(trail);
+          trail.geometry.dispose();
+          (trail.material as THREE.Material).dispose();
+          this.chakramTrails.delete(id);
+        }
       }
     }
     for (const [id, line] of this.tetherMeshes.entries()) {
@@ -316,23 +350,50 @@ export class BattleRenderer3D {
       activeZoneIds.add(z.id);
       let mesh = this.zoneMeshes.get(z.id);
       if (!mesh) {
-        const mat = new THREE.MeshBasicMaterial({
+        const baseMat = new THREE.MeshBasicMaterial({
           color: new THREE.Color(z.color),
           transparent: true,
-          opacity: 0.48,
           side: THREE.DoubleSide,
         });
         if (z.kind === 'gravity_well') {
-          mesh = new THREE.Mesh(new THREE.TorusGeometry(z.radius * WORLD_SCALE, 0.1, 8, 32), mat);
+          // Chakra Domain mandala wheel behind the warrior: outer + inner rings
+          const grp = new THREE.Group();
+          const outer = new THREE.Mesh(
+            new THREE.RingGeometry(z.radius * WORLD_SCALE * 0.92, z.radius * WORLD_SCALE * 1.0, 16),
+            new THREE.MeshBasicMaterial({ ...baseMat, opacity: 0.5 })
+          );
+          outer.rotation.x = -Math.PI * 0.5;
+          const inner = new THREE.Mesh(
+            new THREE.RingGeometry(z.radius * WORLD_SCALE * 0.5, z.radius * WORLD_SCALE * 0.62, 12),
+            new THREE.MeshBasicMaterial({ ...baseMat, opacity: 0.7 })
+          );
+          inner.rotation.x = -Math.PI * 0.5;
+          const core = new THREE.Mesh(
+            new THREE.RingGeometry(0, z.radius * WORLD_SCALE * 0.18, 10),
+            new THREE.MeshBasicMaterial({ ...baseMat, opacity: 0.45 })
+          );
+          core.rotation.x = -Math.PI * 0.5;
+          grp.add(outer, inner, core);
+          mesh = grp;
+          (mesh as THREE.Group).userData = { outer, inner, core };
         } else {
-          mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.4, 6, 10), mat);
+          mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.4, 6, 10), baseMat);
         }
         this.scene.add(mesh);
         this.zoneMeshes.set(z.id, mesh);
       }
-      mesh.position.set(toWorldX(z.x, arena.width), toWorldY(z.y, arena.groundY), 0);
+      mesh.position.set(toWorldX(z.x, arena.width), toWorldY(z.y, arena.groundY), z.kind === 'gravity_well' ? -0.85 : 0);
       if (z.kind === 'gravity_well') {
-        mesh.rotation.z = snap.elapsed * 3;
+        const grp = mesh as THREE.Group;
+        const { outer, inner, core } = grp.userData as { outer: THREE.Mesh; inner: THREE.Mesh; core: THREE.Mesh };
+        // Inner & outer rings spin in opposite directions
+        outer.rotation.z = snap.elapsed * 2.2;
+        inner.rotation.z = -snap.elapsed * 3.4;
+        core.rotation.z = snap.elapsed * 1.6;
+        // Pulse outward (heavy-hit style throb)
+        const pulse = 1 + Math.sin(snap.elapsed * 4.0) * 0.12;
+        grp.scale.set(pulse, pulse, 1);
+        (outer.material as THREE.MeshBasicMaterial).opacity = 0.5 + Math.sin(snap.elapsed * 5.0) * 0.12;
       }
     }
     for (const [id, mesh] of this.zoneMeshes.entries()) {

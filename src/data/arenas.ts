@@ -11,9 +11,9 @@ export const ARENAS: Record<ArenaId, ArenaDefinition> = {
     groundY: 575,
     suddenDeathName: 'CLOSING LASER BARRIERS',
     platforms: [
-      { x: 185, y: 468, w: 215, h: 18, oneWay: true },
-      { x: 800, y: 468, w: 215, h: 18, oneWay: true },
-      { x: 470, y: 368, w: 260, h: 18, oneWay: true },
+      { x: 185, y: 480, w: 215, h: 18, oneWay: true },
+      { x: 800, y: 480, w: 215, h: 18, oneWay: true },
+      { x: 470, y: 420, w: 260, h: 18, oneWay: true },
     ],
     jumpPads: [
       { x: 110, y: 563, w: 72, forceY: -860 },
@@ -35,9 +35,9 @@ export const ARENAS: Record<ArenaId, ArenaDefinition> = {
     groundY: 575,
     suddenDeathName: 'RING OF AGNI',
     platforms: [
-      { x: 235, y: 468, w: 205, h: 18, oneWay: true },
-      { x: 760, y: 468, w: 205, h: 18, oneWay: true },
-      { x: 480, y: 368, w: 240, h: 18, oneWay: true },
+      { x: 235, y: 480, w: 205, h: 18, oneWay: true },
+      { x: 760, y: 480, w: 205, h: 18, oneWay: true },
+      { x: 480, y: 420, w: 240, h: 18, oneWay: true },
     ],
     jumpPads: [
       { x: 560, y: 563, w: 80, forceY: -880 },

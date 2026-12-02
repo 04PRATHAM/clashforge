@@ -33,6 +33,7 @@ export interface FighterPose3D {
   anim: FighterAnimState;
   animTime: number;
   attackProgress?: number;
+  attackPhase?: 'none' | 'windup' | 'active' | 'recovery';
   attackVariant?: AttackVariant;
   awakening?: boolean;
   hitFlash?: number;
@@ -454,14 +455,27 @@ export function buildWeaponMesh3D(
     }
 
     case 'sudarshana_chakram': {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.045, 8, 28), coreMat);
-      ring.position.y = 0.48;
-      g.add(ring);
+      // Anime chakram: golden-orange plasma rim with sawtooth light blades,
+      // floating on the raised index finger
+      const fingerGroup = new THREE.Group();
+      fingerGroup.position.set(0.13, 0.52, 0.03);
 
-      const hub = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 16), goldMat);
-      hub.position.y = 0.48;
-      g.add(hub);
+      // Plasma rim (glowing outer ring)
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.05, 10, 36), coreMat);
+      rim.position.y = 0;
+      fingerGroup.add(rim);
 
+      // Inner plasma core
+      const innerGlow = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.02, 8, 24), glowMat);
+      innerGlow.position.y = 0;
+      fingerGroup.add(innerGlow);
+
+      // Hub
+      const hub = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 8, 16), goldMat);
+      hub.position.y = 0;
+      fingerGroup.add(hub);
+
+      // Sawtooth light blades around the rim
       const bladeShape = new THREE.Shape();
       bladeShape.moveTo(-0.04, 0);
       bladeShape.quadraticCurveTo(0.08, 0.16, 0.02, 0.26);
@@ -470,10 +484,12 @@ export function buildWeaponMesh3D(
       for (let i = 0; i < 8; i++) {
         const a = (i * Math.PI) / 4;
         const b = makeExtruded(bladeShape, 0.025, glowMat, 0.005);
-        b.position.set(Math.cos(a) * 0.36, 0.48 + Math.sin(a) * 0.36, 0);
+        b.position.set(Math.cos(a) * 0.29, Math.sin(a) * 0.29, 0);
         b.rotation.z = a - Math.PI * 0.5;
-        g.add(b);
+        fingerGroup.add(b);
       }
+      g.add(fingerGroup);
+      (g as any).userData.chakramFinger = fingerGroup;
       break;
     }
 
@@ -663,6 +679,7 @@ export class FighterModel3D {
   private weaponMountR: THREE.Group;
   private weaponMountL: THREE.Group;
   private weaponMainMesh: THREE.Group;
+  private chakramFinger!: THREE.Group; // raised-index-finger mount for Sudarshana Chakram
   private capeGroup: THREE.Group;
   private capeSegments: THREE.Group[] = [];
   private awakenGroup: THREE.Group;
@@ -676,10 +693,14 @@ export class FighterModel3D {
   private blockFillMat: THREE.MeshBasicMaterial;
   private slashArc: THREE.Mesh;
   private contactShadow: THREE.Mesh;
-  // Orbiting emissive halo that makes the selected Aura pattern visible in the Forge preview & battle
-  private auraGroup: THREE.Group;
-  private auraMats: THREE.MeshBasicMaterial[] = [];
-  private auraBaseY = 0;
+  // Anime-style energy aura: rising flame wisps, ground chakra ring, body rim glow & afterimages
+  private energyWisps: Array<{ mesh: THREE.Mesh; baseY: number; phase: number; speed: number }> = [];
+  private groundRing!: THREE.Group;
+  private ringOuter!: THREE.Mesh;
+  private ringInner!: THREE.Mesh;
+  private rimGlowMats: THREE.MeshBasicMaterial[] = [];
+  private afterimageGroup!: THREE.Group;
+  private afterimageMats: THREE.MeshBasicMaterial[] = [];
 
   private veinArmorMat!: THREE.MeshPhysicalMaterial;
   private clothMats: THREE.MeshPhysicalMaterial[] = [];
@@ -881,14 +902,12 @@ export class FighterModel3D {
     this.contactShadow.position.y = 0.015;
     this.group.add(this.contactShadow);
 
-    // Orbiting emissive aura halo — makes the selected Aura pattern visible
-    this.auraGroup = this.buildAura(build, elem.color);
-    this.auraBaseY = -0.42;
-    this.group.add(this.auraGroup);
-
     const hScale = role.height / 92;
     const legLen = (isDuelistArchetype ? 0.82 : isHeavyArchetype ? 0.74 : 0.76) * hScale;
     const torsoH = 0.96 * hScale;
+
+    // Anime-style energy aura (rising flame wisps, ground chakra ring, body rim glow & dash afterimages)
+    this.initEnergySystem(build, elem.color);
 
     // 1. Pelvis + Draped Coat / Nomad Split Skirt Tails (zero round donuts!)
     this.pelvis = new THREE.Group();
@@ -1621,6 +1640,9 @@ export class FighterModel3D {
     this.weaponMainMesh = buildWeaponMesh3D(build.weapon, elem.color, build.colors.glow);
     this.weaponMainMesh.rotation.x = Math.PI * 0.5;
     this.weaponMainMesh.scale.setScalar(wpnScale);
+    if (build.weapon === 'sudarshana_chakram') {
+      this.chakramFinger = (this.weaponMainMesh as any).userData.chakramFinger;
+    }
     this.weaponMountR.add(this.weaponMainMesh);
 
     if (build.weapon === 'twin_daggers' || build.weapon === 'bagh_nakh') {
@@ -1840,156 +1862,97 @@ export class FighterModel3D {
   }
 
   /**
-   * Builds the orbiting emissive halo for the currently selected Aura pattern.
-   * Each pattern has a distinct shape language so the choice is readable at a glance.
+   * Anime-style energy aura system.
+   * Replaces the old bubble-sphere halo with:
+   *  - 25-35 rising flickering flame wisps (AdditiveBlending) around feet, shoulders & weapon
+   *  - A flat glowing concentric Mandala ring on the floor beneath the fighter (pulses outward)
+   *  - Subtle emissive rim-light boost on armor edges
+   *  - Floating translucent afterimage silhouettes during dash / attack
+   * Everything is additive & translucent so the warrior's body & weapon stay 100% visible.
    */
-  private buildAura(build: FighterBuild, glowColor: string): THREE.Group {
-    const g = new THREE.Group();
-    const color = new THREE.Color(AURA_COLOR[build.aura] ?? glowColor);
+  private initEnergySystem(build: FighterBuild, elemColor: string): void {
+    const color = new THREE.Color(AURA_COLOR[build.aura] ?? elemColor);
 
-    const outerMat = new THREE.MeshBasicMaterial({
+    // ---- Ground chakra / energy ring (flat on the floor beneath the fighter) ----
+    this.groundRing = new THREE.Group();
+    const ringMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
       opacity: 0.55,
       side: THREE.DoubleSide,
     });
-    const innerMat = new THREE.MeshBasicMaterial({
+    const ringInnerMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.3,
       side: THREE.DoubleSide,
     });
-    const coreMat = new THREE.MeshBasicMaterial({
+    this.ringOuter = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 16), ringMat);
+    this.ringOuter.rotation.x = -Math.PI * 0.5;
+    this.ringOuter.position.y = 0.02;
+    this.groundRing.add(this.ringOuter);
+    this.ringInner = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.34, 12), ringInnerMat);
+    this.ringInner.rotation.x = -Math.PI * 0.5;
+    this.ringInner.position.y = 0.025;
+    this.groundRing.add(this.ringInner);
+    this.group.add(this.groundRing);
+
+    // ---- Rising flame wisps (25-35 particles, AdditiveBlending) ----
+    const wispCount = build.aura === 'ember_flare' ? 30 : 28;
+    const wispMat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.28,
-      side: THREE.DoubleSide,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
-    this.auraMats = [outerMat, innerMat, coreMat];
-
-    const outer = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.025, 8, 40), outerMat);
-    outer.rotation.x = -Math.PI * 0.5;
-    outer.position.y = this.auraBaseY + 0.02;
-    g.add(outer);
-
-    const inner = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.015, 6, 24), innerMat);
-    inner.rotation.x = -Math.PI * 0.5;
-    inner.position.y = this.auraBaseY + 0.0;
-    g.add(inner);
-
-    const core = new THREE.Mesh(new THREE.CircleGeometry(0.52, 14), coreMat);
-    core.rotation.x = -Math.PI * 0.5;
-    core.position.y = this.auraBaseY - 0.02;
-    g.add(core);
-
-    switch (build.aura) {
-      case 'chakra_mandala': {
-        // Four glowing mandala petals orbiting the halo
-        const petalMat = new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.5,
-          side: THREE.DoubleSide,
-        });
-        this.auraMats.push(petalMat);
-        const petalShape = new THREE.Shape();
-        petalShape.moveTo(0, 0);
-        petalShape.lineTo(0.17, 0.6);
-        petalShape.lineTo(0, 1.05);
-        petalShape.lineTo(-0.17, 0.6);
-        petalShape.closePath();
-        for (let i = 0; i < 4; i++) {
-          const a = (i * Math.PI) / 2;
-          const petal = new THREE.Mesh(
-            new THREE.ExtrudeGeometry(petalShape, { depth: 0.018, bevelEnabled: false }),
-            petalMat
-          );
-          petal.position.set(Math.cos(a) * 0.66, this.auraBaseY, Math.sin(a) * 0.66);
-          petal.rotation.z = a;
-          g.add(petal);
-        }
-        break;
-      }
-      case 'lightning_halo': {
-        // Jagged lightning spikes around the halo
-        const spikeMat = new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.62,
-        });
-        this.auraMats.push(spikeMat);
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3;
-          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.5, 4), spikeMat);
-          spike.position.set(Math.cos(a) * 0.66, this.auraBaseY + 0.28, Math.sin(a) * 0.66);
-          spike.rotation.x = -Math.PI * 0.5;
-          g.add(spike);
-        }
-        break;
-      }
-      case 'ember_flare': {
-        // Floating ember coals around the halo
-        const flareMat = new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.55,
-        });
-        this.auraMats.push(flareMat);
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3;
-          const flare = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.022, 6, 12), flareMat);
-          flare.position.set(Math.cos(a) * 0.76, this.auraBaseY + Math.sin(i * 1.7) * 0.22, Math.sin(a) * 0.76);
-          g.add(flare);
-        }
-        break;
-      }
-      case 'void_rift': {
-        // Dark counter-rotating outer rift with a colored rim
-        const riftMat = new THREE.MeshBasicMaterial({
-          color: 0x14081c,
-          transparent: true,
-          opacity: 0.6,
-          side: THREE.DoubleSide,
-        });
-        const rimMat = new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.5,
-          side: THREE.DoubleSide,
-        });
-        this.auraMats.push(riftMat, rimMat);
-        const rift = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.03, 6, 24), riftMat);
-        rift.rotation.x = -Math.PI * 0.5;
-        rift.position.y = this.auraBaseY + 0.04;
-        const rim = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.012, 6, 16), rimMat);
-        rim.rotation.x = -Math.PI * 0.5;
-        rim.position.y = this.auraBaseY + 0.04;
-        g.add(rift, rim);
-        break;
-      }
-      case 'frost_mist': {
-        // Pale icy rings, slower
-        const mistMat = new THREE.MeshBasicMaterial({
-          color: '#bfe3ff',
-          transparent: true,
-          opacity: 0.4,
-          side: THREE.DoubleSide,
-        });
-        this.auraMats.push(mistMat);
-        for (let i = 0; i < 3; i++) {
-          const mist = new THREE.Mesh(new THREE.TorusGeometry(0.9 + i * 0.26, 0.018, 6, 20), mistMat);
-          mist.rotation.x = -Math.PI * 0.5;
-          mist.position.y = this.auraBaseY - i * 0.035;
-          g.add(mist);
-        }
-        break;
-      }
-      // cyber_circuit: base circuit rings only
-      default:
-        break;
+    for (let i = 0; i < wispCount; i++) {
+      const ang = (i / wispCount) * Math.PI * 2;
+      const radius = 0.55 + Math.random() * 0.55;
+      const baseY = 0.02 + Math.random() * 0.6;
+      const mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.0, 0.5 + Math.random() * 0.5, 6),
+        wispMat
+      );
+      mesh.position.set(Math.cos(ang) * radius, baseY, Math.sin(ang) * radius);
+      mesh.rotation.x = -Math.PI * 0.5;
+      mesh.scale.y = 0.5 + Math.random() * 0.5;
+      this.group.add(mesh);
+      this.energyWisps.push({
+        mesh,
+        baseY,
+        phase: Math.random() * Math.PI * 2,
+        speed: 1.2 + Math.random() * 1.6,
+      });
     }
 
-    return g;
+    // ---- Body rim glow (subtle emissive boost on armor edges) ----
+    this.rimGlowMats = [];
+    const rimMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    this.rimGlowMats.push(rimMat);
+
+    // ---- Afterimage silhouettes (dash / attack) ----
+    this.afterimageGroup = new THREE.Group();
+    this.afterimageGroup.visible = false;
+    // Translucent body ghost that trails during dash / attack
+    const ghostMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(AURA_COLOR[build.aura] ?? elemColor),
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.afterimageMats = [ghostMat];
+    const ghost = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 1.0, 4, 8), ghostMat);
+    ghost.position.y = 0.6;
+    this.afterimageGroup.add(ghost);
+    this.group.add(this.afterimageGroup);
   }
 
   public updatePose(pose: FighterPose3D): void {
@@ -2002,6 +1965,7 @@ export class FighterModel3D {
       anim,
       animTime,
       attackProgress = 0,
+      attackPhase = 'none',
       attackVariant = 'neutral_1',
       awakening = false,
       hitFlash = 0,
@@ -2009,7 +1973,9 @@ export class FighterModel3D {
       counterStance = false,
     } = pose;
 
-    this.group.position.set(x, y, 0);
+    // Fighters render slightly in front of platforms/background (z = 0.4) so
+    // platform edges never slice through the chest or head when standing on them.
+    this.group.position.set(x, y, 0.4);
     this.group.rotation.y = facing === 1 ? Math.PI * 0.4 : -Math.PI * 0.4;
 
     // Anchor ground contact shadow at stage floor y = 0 and scale/fade with jump height
@@ -2327,9 +2293,26 @@ export class FighterModel3D {
     this.elbowL.rotation.x = elLX;
 
     if (wpn === 'sudarshana_chakram') {
-      this.weaponMainMesh.rotation.z = animTime * 14;
+      // Idle / run: floats on the raised index finger, spins rapidly like a coin (horizontal Y-spin)
+      // Wind-up: revs to hyper-speed, expands slightly
+      const isWindup = attackPhase === 'windup';
+      const spinSpeed = isWindup ? 44 : anim === 'idle' || anim === 'run' ? 16 : 6;
+      this.weaponMainMesh.rotation.y = animTime * spinSpeed;
+      // Finger float bob
+      if (this.chakramFinger) {
+        const bob = Math.sin(animTime * (isWindup ? 7 : 4)) * (isWindup ? 0.1 : 0.05);
+        this.chakramFinger.position.y = 0.52 + bob;
+      }
+      // Wind-up: expand + pulse
+      if (isWindup) {
+        const wind = Math.min(1, attackProgress / 0.4);
+        this.weaponMainMesh.scale.setScalar(1 + wind * 0.4);
+      } else {
+        this.weaponMainMesh.scale.setScalar(1);
+      }
     } else {
       this.weaponMainMesh.rotation.z = 0;
+      this.weaponMainMesh.scale.setScalar(1);
     }
 
     // Multi-segment physics-driven cloth cape / scarf flutter
@@ -2353,7 +2336,7 @@ export class FighterModel3D {
 
     // Role-Unique Dynamic Updates (Chakra Halo, Arcane Runes, Mecha Jets, Asura Awaken Extra Arms)
     if (this.maharathiHalo) {
-      this.maharathiHalo.rotation.z = animTime * (awakening ? 3.2 : 1.1);
+      this.maharathiHalo.rotation.y = animTime * (awakening ? 3.2 : 1.1);
     }
     if (this.arcaneRuneGroup) {
       this.arcaneRuneGroup.rotation.y = animTime * (awakening ? 3.5 : 1.6);
@@ -2385,18 +2368,54 @@ export class FighterModel3D {
       this.awakenGroup.children[1].rotation.z = -animTime * 3.1;
     }
 
-    // Aura halo: orbit + pulse around the fighter's lower legs; brighter when awakening
-    if (this.auraGroup) {
-      const speed =
-        this.build.aura === 'void_rift' ? -1.7 : this.build.aura === 'frost_mist' ? 0.85 : this.build.aura === 'chakra_mandala' ? 2.2 : 1.5;
-      this.auraGroup.rotation.z = animTime * speed;
-      const bob = Math.sin(animTime * (this.build.aura === 'frost_mist' ? 1.8 : 2.6)) * 0.06;
-      this.auraGroup.position.y = this.auraBaseY + bob;
-      const pulse = 1 + Math.sin(animTime * (this.build.aura === 'frost_mist' ? 2.2 : 3.1)) * (awakening ? 0.4 : 0.16);
-      this.auraGroup.scale.setScalar(pulse);
-      const opacity = awakening ? 0.9 : 0.5;
-      for (const mat of this.auraMats) {
-        mat.opacity = opacity;
+    // Anime energy aura: rising flame wisps, pulsing ground chakra ring, rim glow & afterimages
+    const isAwake = awakening;
+    const isDashing = anim === 'dash';
+    const isAttacking = anim === 'attack';
+
+    // Ground chakra ring — rotates + pulses outward
+    if (this.groundRing) {
+      const ringSpeed = isAwake ? 3.5 : 1.6;
+      this.groundRing.rotation.z = animTime * ringSpeed;
+      const ringPulse = 1 + Math.sin(animTime * 3.0) * (isAwake ? 0.45 : 0.18);
+      this.ringOuter.scale.set(ringPulse, ringPulse, 1);
+      this.ringInner.scale.set(ringPulse * 0.9, ringPulse * 0.9, 1);
+      const ringOpacity = isAwake ? 0.75 : 0.5;
+      (this.ringOuter.material as THREE.MeshBasicMaterial).opacity = ringOpacity;
+      (this.ringInner.material as THREE.MeshBasicMaterial).opacity = ringOpacity * 0.6;
+    }
+
+    // Rising flame wisps — float upward, flicker, fade & respawn at feet
+    for (const w of this.energyWisps) {
+      const rise = (animTime * w.speed + w.phase) % 1.15;
+      w.mesh.position.y = w.baseY + rise * 1.15;
+      w.mesh.position.x += Math.sin(animTime * 2.0 + w.phase) * 0.006;
+      w.mesh.position.z += Math.cos(animTime * 1.7 + w.phase) * 0.006;
+      const flicker = 0.55 + Math.sin(animTime * 9.0 + w.phase) * 0.35;
+      (w.mesh.material as THREE.MeshBasicMaterial).opacity = 0.7 * flicker * (isAwake ? 1.3 : 1);
+      if (rise > 1.1) {
+        w.mesh.position.y = w.baseY;
+        w.phase = Math.random() * Math.PI * 2;
+      }
+    }
+
+    // Body rim glow — stronger when awakening / dashing
+    for (const mat of this.rimGlowMats) {
+      mat.opacity = isAwake ? 0.75 : isDashing ? 0.55 : 0.45;
+    }
+
+    // Afterimage silhouettes during dash / attack — trail behind the fighter
+    if (this.afterimageGroup) {
+      const showAfter = isDashing || (isAttacking && attackProgress > 0.2 && attackProgress < 0.75);
+      this.afterimageGroup.visible = showAfter;
+      if (showAfter) {
+        // place afterimage slightly behind the fighter
+        this.afterimageGroup.position.set(-facing * 0.5, 0, 0.15);
+        this.afterimageGroup.rotation.y = -facing * 0.4;
+        const aOpacity = isAwake ? 0.55 : 0.35;
+        for (const mat of this.afterimageMats) {
+          mat.opacity = aOpacity;
+        }
       }
     }
 

@@ -275,24 +275,56 @@ kbd {
 .cf-touch-btn {
   width: 52px;
   height: 52px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(0, 240, 255, 0.55);
-  background: rgba(8, 12, 24, 0.45);
+  border-radius: 10px;
+  border: 1.5px solid rgba(0, 240, 255, 0.7);
+  background: rgba(8, 12, 24, 0.6);
   color: #ffffff;
-  font-weight: 800;
-  font-size: 0.7rem;
+  font-weight: 900;
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
   display: flex;
   align-items: center;
   justify-content: center;
   touch-action: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  box-shadow: 0 0 14px rgba(0, 240, 255, 0.25);
+  box-shadow: 0 0 16px rgba(0, 240, 255, 0.35), 0 2px 6px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
 .cf-touch-btn:active {
-  background: rgba(0, 240, 255, 0.35);
-  transform: scale(0.92);
+  background: rgba(0, 240, 255, 0.45);
+  transform: scale(0.94);
+}
+
+/* Compact mobile HUD buttons — larger, fully readable labels on short screens */
+.cf-compact-btn {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+  font-size: 0.72rem !important;
+  opacity: 0.9 !important;
+  border-width: 1.5px !important;
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.3) !important;
+}
+
+/* Fixed full-viewport page shells — every tab renders as a single layout
+   (no page scroll) matching desktop, with content scrolling internally. */
+.cf-viewport {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+}
+.cf-viewport-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 8;
 }
 
 .cf-forge-grid {

@@ -1226,14 +1226,14 @@ export class GameEngine {
           break;
         }
         case 'gravity_well': {
-          const tx = Math.max(120, Math.min(this.arena.width - 120, f.x + f.facing * 200));
+          // Chakra Domain: mandala wheel behind the warrior's shoulders
           this.zones.push({
             id: `zone_${++this.serialCounter}`,
             owner: f.side,
             element: f.build.element,
             kind: 'gravity_well',
-            x: tx,
-            y: opp.y - 40,
+            x: f.x,
+            y: f.y - 40,
             radius: 145 * scale,
             life: 3.4,
             maxLife: 3.4,
@@ -1384,9 +1384,11 @@ export class GameEngine {
         const dx = tx - p.x;
         const dy = ty - p.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
-        const speed = 470;
-        p.vx += ((dx / dist) * speed - p.vx) * Math.min(1, dt * 4.5);
-        p.vy += ((dy / dist) * speed - p.vy) * Math.min(1, dt * 4.5);
+        // Chakram tracks the opponent's vertical height more strongly (soft homing arc)
+        const speed = p.kind === 'chakram' ? 560 : 470;
+        const track = p.kind === 'chakram' ? 0.007 : 0.0045;
+        p.vx += ((dx / dist) * speed - p.vx) * Math.min(1, dt * track);
+        p.vy += ((dy / dist) * speed - p.vy) * Math.min(1, dt * track);
       }
 
       if (p.kind === 'chakram') {
@@ -1466,13 +1468,18 @@ export class GameEngine {
       if (!p.hitTargets.has(target.side) && circleIntersectsRect(p.x, p.y, p.radius, getFighterHurtbox(target))) {
         p.hitTargets.add(target.side);
         const dir = p.vx >= 0 ? 1 : -1;
+        // Chakram slicing sparks + micro hit-stop on every slice
+        if (p.kind === 'chakram') {
+          this.effects.spawnBurst(target.x, target.y - 40, p.color, 10, 220, 4);
+          this.effects.triggerShake(6, 0.14, this.config.screenShake);
+        }
         this.resolveCombatHit(
           owner,
           target,
           p.damage,
           p.knockbackX * dir,
           p.knockbackY,
-          0.04,
+          p.kind === 'chakram' ? 0.07 : 0.04,
           false,
           true,
           p.kind === 'chain_hook' ? owner.x - target.x : undefined

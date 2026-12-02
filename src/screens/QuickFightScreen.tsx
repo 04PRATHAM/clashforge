@@ -40,7 +40,7 @@ export const QuickFightScreen: React.FC<Props> = ({
   const playerPool = savedFighters.length > 0 ? savedFighters : [activeFighter, ...STARTER_PRESETS];
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 32 }}>
+    <div className="cf-viewport">
       <header className="cf-header-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
@@ -59,7 +59,7 @@ export const QuickFightScreen: React.FC<Props> = ({
         </button>
       </header>
 
-      <div className="cf-page" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div className="cf-viewport-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
         {/* Fighter vs Opponent */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 18 }}>
           {/* Player 1 */}

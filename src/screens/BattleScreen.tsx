@@ -70,7 +70,7 @@ export const BattleScreen: React.FC<Props> = ({
   const [portrait, setPortrait] = useState(window.innerHeight > window.innerWidth);
   // Mobile landscape phones are often < 500px high -> compact HUD & smaller touch buttons.
   const isCompact = viewport.h < 500;
-  const compactBtnStyle: React.CSSProperties = { width: 42, height: 42, opacity: 0.35, fontSize: 0.62 };
+  const compactBtnStyle: React.CSSProperties = { width: 48, height: 48, minWidth: 48, opacity: 0.92, fontSize: 0.72 };
 
   useEffect(() => {
     const updateViewport = () => {
