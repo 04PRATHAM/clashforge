@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import { audioEngine } from './game/AudioEngine';
 import { BattleScreen } from './screens/BattleScreen';
 import { ChallengeScreen } from './screens/ChallengeScreen';
@@ -118,6 +119,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="cf-app">
+      <Analytics />
       {screen === 'menu' && (
         <MainMenuScreen
           activeFighter={activeFighter}
