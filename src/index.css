@@ -1,0 +1,511 @@
+:root {
+  --bg-obsidian: #05060a;
+  --bg-panel: rgba(10, 14, 24, 0.88);
+  --bg-card: rgba(15, 20, 34, 0.92);
+  --border-cyber: rgba(0, 240, 255, 0.32);
+  --border-gold: rgba(255, 209, 102, 0.42);
+  --cyan: #00f0ff;
+  --purple: #9d4edd;
+  --crimson: #ff1e56;
+  --orange: #ff6b00;
+  --gold: #ffd166;
+  --emerald: #06d6a0;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100%;
+  background-color: var(--bg-obsidian);
+  color: var(--text-main);
+  font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border: 1px solid rgba(0, 240, 255, 0.42);
+  border-bottom-width: 2px;
+  color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.cf-app {
+  min-height: 100vh;
+  position: relative;
+  background:
+    radial-gradient(circle at 18% 12%, rgba(0, 240, 255, 0.08), transparent 42%),
+    radial-gradient(circle at 84% 88%, rgba(255, 107, 0, 0.07), transparent 45%),
+    linear-gradient(180deg, #040509 0%, #070a12 100%);
+}
+
+/* Chamfered Fighting-Game Panel */
+.cf-panel {
+  background: linear-gradient(160deg, rgba(16, 22, 38, 0.92), rgba(7, 10, 18, 0.94));
+  border: 1px solid var(--border-cyber);
+  border-radius: 8px;
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.55),
+    0 0 22px rgba(0, 240, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.cf-panel-gold {
+  border-color: var(--border-gold);
+  box-shadow:
+    0 10px 32px rgba(0, 0, 0, 0.6),
+    0 0 26px rgba(255, 175, 64, 0.14),
+    inset 0 1px 0 rgba(255, 209, 102, 0.14);
+}
+
+/* Buttons */
+.cf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 240, 255, 0.42);
+  background: linear-gradient(135deg, rgba(0, 240, 255, 0.14), rgba(15, 23, 42, 0.85));
+  color: #ffffff;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.cf-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--cyan);
+  box-shadow: 0 0 20px rgba(0, 240, 255, 0.32);
+}
+
+.cf-btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.cf-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cf-btn-primary {
+  background: linear-gradient(135deg, #00d2ff 0%, #3a7bd5 100%);
+  color: #04070f;
+  border-color: #7df9ff;
+  box-shadow: 0 0 22px rgba(0, 210, 255, 0.35);
+}
+
+.cf-btn-gold {
+  background: linear-gradient(135deg, #ff7b00 0%, #ffd166 100%);
+  color: #090b12;
+  border-color: #ffe8a3;
+  box-shadow: 0 0 24px rgba(255, 123, 0, 0.35);
+}
+
+.cf-btn-danger {
+  background: linear-gradient(135deg, rgba(255, 30, 86, 0.28), rgba(120, 12, 40, 0.55));
+  border-color: rgba(255, 30, 86, 0.65);
+}
+
+.cf-btn-ghost {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: var(--text-main);
+}
+
+/* Main Menu Angled Fighting-Game Blades */
+.cf-menu-blade {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 13px 18px 13px 20px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-left: 4px solid rgba(0, 240, 255, 0.55);
+  background: linear-gradient(90deg, rgba(11, 16, 30, 0.92) 0%, rgba(11, 16, 30, 0.62) 100%);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.cf-menu-blade:hover {
+  transform: translateX(8px);
+  border-color: var(--cyan);
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.22) 0%, rgba(15, 23, 42, 0.85) 100%);
+  box-shadow: 0 0 24px rgba(0, 240, 255, 0.2);
+}
+
+.cf-menu-blade-primary {
+  border-left-color: var(--cyan);
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.2) 0%, rgba(15, 23, 42, 0.88) 100%);
+}
+
+.cf-menu-blade-gold {
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, rgba(255, 123, 0, 0.24) 0%, rgba(18, 16, 28, 0.88) 100%);
+}
+
+.cf-title-gradient {
+  background: linear-gradient(100deg, #ffffff 0%, #00f0ff 42%, #ffd166 78%, #ff6b00 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.cf-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px;
+  border-bottom: 1px solid rgba(0, 240, 255, 0.25);
+  background: rgba(5, 7, 13, 0.9);
+  backdrop-filter: blur(10px);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.cf-page {
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 22px;
+}
+
+.cf-tag {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid rgba(0, 240, 255, 0.38);
+  background: rgba(0, 240, 255, 0.12);
+  color: var(--cyan);
+}
+
+.cf-tag-gold {
+  border-color: rgba(255, 209, 102, 0.5);
+  background: rgba(255, 209, 102, 0.14);
+  color: var(--gold);
+}
+
+/* Battle Screen, Skewed HUD & Touch Controls */
+.cf-battle-shell {
+  width: 100%;
+  min-height: 100vh;
+  background: radial-gradient(circle at 50% 45%, #0c1220 0%, #030408 85%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  user-select: none;
+  touch-action: none;
+}
+
+.cf-hp-track {
+  height: 18px;
+  background: rgba(7, 10, 18, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  transform: skewX(-16deg);
+  overflow: hidden;
+  position: relative;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.8), 0 0 14px rgba(0, 240, 255, 0.12);
+}
+
+.cf-hp-track-right {
+  transform: skewX(16deg);
+}
+
+.cf-arena-frame {
+  position: relative;
+  width: 100%;
+  max-width: 1200px;
+  aspect-ratio: 16 / 9;
+  border: 1.5px solid rgba(0, 240, 255, 0.35);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.8), 0 0 36px rgba(0, 240, 255, 0.12);
+  background: #040509;
+}
+
+.cf-arena-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cf-touch-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 240, 255, 0.55);
+  background: rgba(8, 12, 24, 0.78);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.7rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cf-touch-btn:active {
+  background: rgba(0, 240, 255, 0.35);
+  transform: scale(0.95);
+}
+
+.cf-forge-grid {
+  display: grid;
+  grid-template-columns: minmax(290px, 370px) 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.cf-forge-preview {
+  position: sticky;
+  top: 82px;
+}
+
+.cf-menu-layout {
+  position: relative;
+  z-index: 5;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(320px, 470px) 1fr;
+  align-items: center;
+  gap: 28px;
+}
+
+/* Shadow Fight 3 Inspired Full-Screen Armory / Forge Stage */
+.cf-armory-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(circle at 38% 42%, rgba(44, 72, 92, 0.42), transparent 52%),
+    linear-gradient(180deg, #16212a 0%, #1d2b36 58%, #10181f 74%, #0b1116 100%);
+  position: relative;
+  overflow-x: hidden;
+}
+
+.cf-armory-floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 29%;
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0 110px, transparent 110px 112px),
+    linear-gradient(180deg, #18232b 0%, #0d141a 45%, #070a0e 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.cf-armory-topbar {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px;
+  background: linear-gradient(180deg, rgba(7, 10, 15, 0.88) 0%, rgba(7, 10, 15, 0.35) 100%);
+}
+
+.cf-armory-grid {
+  position: relative;
+  z-index: 5;
+  flex: 1;
+  width: 100%;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 10px 22px 24px;
+  display: grid;
+  grid-template-columns: 84px minmax(300px, 440px) 1fr;
+  gap: 20px;
+  align-items: center;
+}
+
+.cf-slot-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.cf-slot-tile {
+  width: 74px;
+  height: 74px;
+  border-radius: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(160deg, rgba(32, 46, 58, 0.85), rgba(14, 21, 28, 0.92));
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.cf-slot-tile:hover {
+  border-color: rgba(255, 255, 255, 0.65);
+  transform: scale(1.04);
+}
+
+.cf-slot-tile-active {
+  border: 2.5px solid #ffffff;
+  color: #ffffff;
+  background: linear-gradient(160deg, rgba(64, 92, 114, 0.92), rgba(24, 34, 46, 0.96));
+  box-shadow: 0 0 22px rgba(255, 255, 255, 0.28), 0 0 18px rgba(0, 240, 255, 0.25);
+}
+
+/* SF3 Trading Card Showcase */
+.cf-sf-card {
+  width: 228px;
+  border-radius: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: linear-gradient(175deg, #e7e5dc 0%, #cbc7b8 68%, #b3ae9e 100%);
+  color: #111827;
+  padding: 14px 12px 18px;
+  position: relative;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.cf-sf-card-equipped {
+  border-color: #ffffff;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.72), 0 0 24px rgba(0, 240, 255, 0.25);
+}
+
+.cf-sf-card-peek {
+  width: 168px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  background: linear-gradient(175deg, rgba(215, 212, 200, 0.48), rgba(160, 156, 144, 0.4));
+  padding: 10px;
+  opacity: 0.72;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+  flex-shrink: 0;
+}
+
+.cf-sf-card-peek:hover {
+  opacity: 0.96;
+  transform: scale(1.03);
+}
+
+.cf-sf-action-btn {
+  padding: 13px 22px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: linear-gradient(180deg, rgba(96, 114, 128, 0.55) 0%, rgba(44, 58, 70, 0.72) 100%);
+  color: #f8fafc;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.84rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: filter 0.14s ease, transform 0.14s ease, border-color 0.14s ease;
+}
+
+.cf-sf-action-btn:hover {
+  filter: brightness(1.18);
+  border-color: rgba(255, 255, 255, 0.55);
+  transform: translateY(-1px);
+}
+
+.cf-sf-action-gold {
+  background: linear-gradient(180deg, #ff8a00 0%, #d95d00 100%);
+  border-color: #ffd166;
+  color: #ffffff;
+  box-shadow: 0 0 22px rgba(255, 123, 0, 0.35);
+}
+
+@media (max-width: 980px) {
+  .cf-armory-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .cf-slot-dock {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .cf-slot-tile {
+    width: 64px;
+    height: 64px;
+  }
+}
+
+@media (max-width: 860px) {
+  .cf-page {
+    padding: 14px;
+  }
+  .cf-header-bar {
+    padding: 10px 14px;
+  }
+  .cf-forge-grid {
+    grid-template-columns: 1fr;
+  }
+  .cf-forge-preview {
+    position: static;
+  }
+  .cf-menu-layout {
+    grid-template-columns: 1fr;
+  }
+}

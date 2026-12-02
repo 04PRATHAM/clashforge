@@ -1,0 +1,2278 @@
+import * as THREE from 'three';
+import { ELEMENTS } from '../data/elements';
+import { ROLES } from '../data/roles';
+import { AttackVariant, FighterAnimState, FighterBuild, WeaponId } from '../types/game';
+import {
+  ArmorVeinPattern,
+  createArmorClothTexture,
+  createArmorVeinEmissiveTexture,
+  createBrushedMetalTexture,
+  createChainmailTexture,
+  createClothWeaveTexture,
+  createContactShadowTexture,
+  createFaceEmissiveTexture,
+  createFaceMaskTexture,
+  FaceMaskStyle,
+} from './CharacterTextures';
+import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARMOR, GOLD_FILIGREE } from './ReferenceArmor';
+
+export interface FighterPose3D {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  anim: FighterAnimState;
+  animTime: number;
+  attackProgress?: number;
+  attackVariant?: AttackVariant;
+  awakening?: boolean;
+  hitFlash?: number;
+  blocking?: boolean;
+  counterStance?: boolean;
+}
+
+interface LoftSlice {
+  y: number;
+  rx: number;
+  rzFront: number;
+  rzBack: number;
+  offsetZ?: number;
+  squareness?: number; // 0 = oval, 0.35 = sculpted angular/armored cross-section
+}
+
+// Builds true non-spherical sculpted anatomical human meshes from asymmetric cross-sections
+function buildLoftedAnatomy(
+  slices: LoftSlice[],
+  radialSegs: number,
+  mat: THREE.Material
+): THREE.Mesh {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const minY = slices[0].y;
+  const maxY = slices[slices.length - 1].y;
+  const spanY = Math.max(0.001, maxY - minY);
+
+  for (let i = 0; i < slices.length; i++) {
+    const s = slices[i];
+    const sq = s.squareness ?? 0.12;
+    const offZ = s.offsetZ ?? 0;
+    const v = (s.y - minY) / spanY;
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const u = j / radialSegs;
+      const theta = u * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      // Super-ellipse shaping gives crisp anatomical muscle/armor planes instead of round tubes
+      const pow = 2 - sq;
+      const sx = Math.sign(cosT) * Math.pow(Math.abs(cosT), 2 / pow);
+      const sz = Math.sign(sinT) * Math.pow(Math.abs(sinT), 2 / pow);
+
+      const x = sx * s.rx;
+      const rz = sz >= 0 ? s.rzFront : s.rzBack;
+      const z = sz * rz + offZ;
+
+      positions.push(x, s.y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = radialSegs + 1;
+  for (let i = 0; i < slices.length - 1; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = a + 1;
+      const c = (i + 1) * stride + j;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function makeExtruded(
+  shape: THREE.Shape,
+  depth: number,
+  mat: THREE.Material,
+  bevel = 0.018
+): THREE.Mesh {
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 3,
+  });
+  geo.translate(0, 0, -depth * 0.5);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * Builds turned cylindrical hardware (pommels, hafts, tsubas, hammer drums)
+ * with chamfered steps that catch rim & specular highlights.
+ */
+function makeLathe(
+  profile: Array<[number, number]>,
+  segments: number,
+  mat: THREE.Material
+): THREE.Mesh {
+  const pts = profile.map(([r, y]) => new THREE.Vector2(Math.max(0.001, r), y));
+  const geo = new THREE.LatheGeometry(pts, segments);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+export function buildWeaponMesh3D(
+  weapon: WeaponId,
+  elemColor: string,
+  glowColor: string
+): THREE.Group {
+  const g = new THREE.Group();
+  const brushedTex = createBrushedMetalTexture();
+
+  const steelMat = new THREE.MeshPhysicalMaterial({
+    color: 0x4a4a4e, // brushed battle-worn steel
+    metalness: 0.92,
+    roughness: 0.28,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.18,
+    roughnessMap: brushedTex,
+    bumpMap: brushedTex,
+    bumpScale: 0.008,
+  });
+  const darkMetalMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1a1a1e, // dark gunmetal
+    metalness: 0.78,
+    roughness: 0.42,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.25,
+    roughnessMap: brushedTex,
+  });
+  const goldMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe3a734,
+    metalness: 0.92,
+    roughness: 0.2,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.16,
+    roughnessMap: brushedTex,
+  });
+  const glowMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(glowColor),
+    emissive: new THREE.Color(elemColor),
+    emissiveIntensity: 0.5, // restrained energy, not neon
+    metalness: 0.4,
+    roughness: 0.22,
+  });
+  const coreMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    emissive: new THREE.Color(glowColor),
+    emissiveIntensity: 0.7, // realistic core glint
+    roughness: 0.15,
+    metalness: 0.3,
+  });
+
+  switch (weapon) {
+    case 'colossal_greatsword': {
+      const grip = buildLoftedAnatomy(
+        [
+          { y: -0.18, rx: 0.07, rzFront: 0.07, rzBack: 0.07, squareness: 0.3 },
+          { y: -0.1, rx: 0.038, rzFront: 0.038, rzBack: 0.038 },
+          { y: 0.36, rx: 0.044, rzFront: 0.044, rzBack: 0.044 },
+        ],
+        10,
+        darkMetalMat
+      );
+      g.add(grip);
+
+      const guardShape = new THREE.Shape();
+      guardShape.moveTo(-0.34, 0.48);
+      guardShape.quadraticCurveTo(-0.14, 0.38, 0, 0.4);
+      guardShape.quadraticCurveTo(0.14, 0.38, 0.34, 0.48);
+      guardShape.lineTo(0.24, 0.35);
+      guardShape.lineTo(0, 0.34);
+      guardShape.lineTo(-0.24, 0.35);
+      guardShape.closePath();
+      g.add(makeExtruded(guardShape, 0.08, steelMat, 0.015));
+
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(-0.08, 0.42);
+      bladeShape.lineTo(-0.13, 0.62);
+      bladeShape.lineTo(-0.11, 2.05);
+      bladeShape.lineTo(0, 2.38);
+      bladeShape.lineTo(0.11, 2.05);
+      bladeShape.lineTo(0.13, 0.62);
+      bladeShape.lineTo(0.08, 0.42);
+      bladeShape.closePath();
+      g.add(makeExtruded(bladeShape, 0.04, steelMat, 0.015));
+
+      const edgeShape = new THREE.Shape();
+      edgeShape.moveTo(-0.022, 0.48);
+      edgeShape.lineTo(-0.028, 2.02);
+      edgeShape.lineTo(0, 2.26);
+      edgeShape.lineTo(0.028, 2.02);
+      edgeShape.lineTo(0.022, 0.48);
+      edgeShape.closePath();
+      g.add(makeExtruded(edgeShape, 0.055, coreMat, 0.008));
+      break;
+    }
+
+    case 'twin_daggers': {
+      const grip = makeLathe(
+        [
+          [0.052, -0.04],
+          [0.06, -0.01],
+          [0.036, 0.02],
+          [0.034, 0.24],
+          [0.046, 0.26],
+        ],
+        14,
+        darkMetalMat
+      );
+      g.add(grip);
+
+      const tsuba = makeLathe(
+        [
+          [0.04, 0.26],
+          [0.105, 0.27],
+          [0.105, 0.295],
+          [0.04, 0.305],
+        ],
+        16,
+        goldMat
+      );
+      g.add(tsuba);
+
+      const curveBlade = new THREE.Shape();
+      curveBlade.moveTo(-0.035, 0.29);
+      curveBlade.quadraticCurveTo(0.09, 0.72, 0.03, 1.25);
+      curveBlade.lineTo(-0.04, 1.08);
+      curveBlade.quadraticCurveTo(0.02, 0.7, -0.04, 0.29);
+      curveBlade.closePath();
+      g.add(makeExtruded(curveBlade, 0.025, steelMat, 0.008));
+
+      const glowCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.01, 0.3, 0),
+        new THREE.Vector3(0.065, 0.75, 0),
+        new THREE.Vector3(0.03, 1.24, 0),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(glowCurve, 14, 0.016, 6, false), coreMat));
+      break;
+    }
+
+    case 'grappling_chain': {
+      const gauntlet = buildLoftedAnatomy(
+        [
+          { y: -0.05, rx: 0.09, rzFront: 0.09, rzBack: 0.09, squareness: 0.35 },
+          { y: 0.15, rx: 0.12, rzFront: 0.12, rzBack: 0.12, squareness: 0.35 },
+          { y: 0.28, rx: 0.08, rzFront: 0.08, rzBack: 0.08 },
+        ],
+        10,
+        darkMetalMat
+      );
+      g.add(gauntlet);
+
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.28, 0),
+        new THREE.Vector3(0.06, 0.55, 0.04),
+        new THREE.Vector3(-0.05, 0.85, -0.03),
+        new THREE.Vector3(0, 1.12, 0),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.026, 8, false), steelMat));
+
+      const hookShape = new THREE.Shape();
+      hookShape.moveTo(0, 1.48);
+      hookShape.lineTo(0.2, 1.14);
+      hookShape.lineTo(0.06, 1.2);
+      hookShape.lineTo(0.04, 1.08);
+      hookShape.lineTo(-0.04, 1.08);
+      hookShape.lineTo(-0.06, 1.2);
+      hookShape.lineTo(-0.2, 1.14);
+      hookShape.closePath();
+      g.add(makeExtruded(hookShape, 0.04, coreMat, 0.01));
+      break;
+    }
+
+    case 'cyber_railgun': {
+      const gunShape = new THREE.Shape();
+      gunShape.moveTo(-0.42, -0.06);
+      gunShape.lineTo(-0.32, 0.14);
+      gunShape.lineTo(0.18, 0.16);
+      gunShape.lineTo(0.28, 0.24);
+      gunShape.lineTo(1.18, 0.2);
+      gunShape.lineTo(1.28, 0.11);
+      gunShape.lineTo(0.72, 0.09);
+      gunShape.lineTo(0.72, 0.01);
+      gunShape.lineTo(1.22, -0.01);
+      gunShape.lineTo(1.12, -0.1);
+      gunShape.lineTo(0.22, -0.11);
+      gunShape.lineTo(0.12, -0.26);
+      gunShape.lineTo(-0.02, -0.26);
+      gunShape.lineTo(0.03, -0.08);
+      gunShape.closePath();
+      g.add(makeExtruded(gunShape, 0.11, darkMetalMat, 0.015));
+
+      const scope = makeLathe(
+        [
+          [0.056, -0.22],
+          [0.062, -0.18],
+          [0.038, -0.14],
+          [0.038, 0.14],
+          [0.052, 0.18],
+          [0.048, 0.23],
+        ],
+        14,
+        steelMat
+      );
+      scope.rotation.z = Math.PI * 0.5;
+      scope.position.set(0.32, 0.29, 0);
+      g.add(scope);
+
+      const beamCore = makeLathe(
+        [
+          [0.024, -0.55],
+          [0.03, 0],
+          [0.024, 0.55],
+        ],
+        10,
+        coreMat
+      );
+      beamCore.rotation.z = Math.PI * 0.5;
+      beamCore.position.set(0.72, 0.05, 0);
+      g.add(beamCore);
+
+      g.rotation.y = Math.PI * 0.5;
+      break;
+    }
+
+    case 'tower_shield': {
+      const shieldShape = new THREE.Shape();
+      shieldShape.moveTo(0, 0.82);
+      shieldShape.lineTo(0.38, 0.62);
+      shieldShape.lineTo(0.42, -0.12);
+      shieldShape.lineTo(0, -0.62);
+      shieldShape.lineTo(-0.42, -0.12);
+      shieldShape.lineTo(-0.38, 0.62);
+      shieldShape.closePath();
+      g.add(makeExtruded(shieldShape, 0.09, steelMat, 0.02));
+
+      const bossShape = new THREE.Shape();
+      bossShape.moveTo(0, 0.24);
+      bossShape.lineTo(0.14, 0.08);
+      bossShape.lineTo(0, -0.14);
+      bossShape.lineTo(-0.14, 0.08);
+      bossShape.closePath();
+      const boss = makeExtruded(bossShape, 0.05, coreMat, 0.01);
+      boss.position.z = 0.06;
+      g.add(boss);
+      break;
+    }
+
+    case 'rocket_hammer': {
+      const haft = buildLoftedAnatomy(
+        [
+          { y: -0.12, rx: 0.05, rzFront: 0.05, rzBack: 0.05 },
+          { y: 0.7, rx: 0.04, rzFront: 0.04, rzBack: 0.04 },
+          { y: 1.55, rx: 0.055, rzFront: 0.055, rzBack: 0.055 },
+        ],
+        10,
+        darkMetalMat
+      );
+      g.add(haft);
+
+      const head = makeLathe(
+        [
+          [0.18, -0.38],
+          [0.25, -0.34],
+          [0.25, -0.12],
+          [0.21, 0],
+          [0.25, 0.12],
+          [0.26, 0.34],
+          [0.2, 0.38],
+        ],
+        14,
+        steelMat
+      );
+      head.rotation.z = Math.PI * 0.5;
+      head.position.y = 1.52;
+      g.add(head);
+
+      const face = makeLathe(
+        [
+          [0.22, -0.05],
+          [0.27, -0.02],
+          [0.27, 0.02],
+          [0.2, 0.06],
+        ],
+        12,
+        coreMat
+      );
+      face.rotation.z = Math.PI * 0.5;
+      face.position.set(0.39, 1.52, 0);
+      g.add(face);
+
+      const nozzle = makeLathe(
+        [
+          [0.17, -0.15],
+          [0.14, 0],
+          [0.06, 0.16],
+        ],
+        12,
+        glowMat
+      );
+      nozzle.rotation.z = Math.PI * 0.5;
+      nozzle.position.set(-0.48, 1.52, 0);
+      g.add(nozzle);
+      break;
+    }
+
+    case 'sudarshana_chakram': {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.045, 8, 28), coreMat);
+      ring.position.y = 0.48;
+      g.add(ring);
+
+      const hub = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.03, 6, 16), goldMat);
+      hub.position.y = 0.48;
+      g.add(hub);
+
+      const bladeShape = new THREE.Shape();
+      bladeShape.moveTo(-0.04, 0);
+      bladeShape.quadraticCurveTo(0.08, 0.16, 0.02, 0.26);
+      bladeShape.quadraticCurveTo(-0.02, 0.15, 0.04, 0);
+      bladeShape.closePath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const b = makeExtruded(bladeShape, 0.025, glowMat, 0.005);
+        b.position.set(Math.cos(a) * 0.36, 0.48 + Math.sin(a) * 0.36, 0);
+        b.rotation.z = a - Math.PI * 0.5;
+        g.add(b);
+      }
+      break;
+    }
+
+    case 'colossal_gada': {
+      const shaft = buildLoftedAnatomy(
+        [
+          { y: -0.1, rx: 0.07, rzFront: 0.07, rzBack: 0.07 },
+          { y: 0.1, rx: 0.038, rzFront: 0.038, rzBack: 0.038 },
+          { y: 1.25, rx: 0.048, rzFront: 0.048, rzBack: 0.048 },
+          { y: 1.32, rx: 0.11, rzFront: 0.11, rzBack: 0.11 },
+          { y: 1.38, rx: 0.06, rzFront: 0.06, rzBack: 0.06 },
+        ],
+        12,
+        darkMetalMat
+      );
+      g.add(shaft);
+
+      const maceHead = buildLoftedAnatomy(
+        [
+          { y: 1.36, rx: 0.08, rzFront: 0.08, rzBack: 0.08 },
+          { y: 1.5, rx: 0.32, rzFront: 0.32, rzBack: 0.32 },
+          { y: 1.68, rx: 0.39, rzFront: 0.39, rzBack: 0.39 },
+          { y: 1.88, rx: 0.34, rzFront: 0.34, rzBack: 0.34 },
+          { y: 2.02, rx: 0.14, rzFront: 0.14, rzBack: 0.14 },
+          { y: 2.25, rx: 0.02, rzFront: 0.02, rzBack: 0.02 },
+        ],
+        14,
+        goldMat
+      );
+      g.add(maceHead);
+
+      for (let i = 0; i < 4; i++) {
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.024, 6, 18), glowMat);
+        rib.position.y = 1.69;
+        rib.rotation.y = (i * Math.PI) / 4;
+        g.add(rib);
+      }
+      break;
+    }
+
+    case 'vajra_trishul': {
+      const pole = buildLoftedAnatomy(
+        [
+          { y: -0.25, rx: 0.055, rzFront: 0.055, rzBack: 0.055 },
+          { y: 0, rx: 0.036, rzFront: 0.036, rzBack: 0.036 },
+          { y: 1.48, rx: 0.04, rzFront: 0.04, rzBack: 0.04 },
+          { y: 1.56, rx: 0.11, rzFront: 0.11, rzBack: 0.11 },
+          { y: 1.65, rx: 0.05, rzFront: 0.05, rzBack: 0.05 },
+        ],
+        12,
+        darkMetalMat
+      );
+      g.add(pole);
+
+      const prongShape = new THREE.Shape();
+      prongShape.moveTo(-0.34, 2.08);
+      prongShape.bezierCurveTo(-0.38, 1.72, -0.18, 1.56, 0, 1.58);
+      prongShape.bezierCurveTo(0.18, 1.56, 0.38, 1.72, 0.34, 2.08);
+      prongShape.bezierCurveTo(0.29, 1.82, 0.15, 1.69, 0, 1.68);
+      prongShape.bezierCurveTo(-0.15, 1.69, -0.29, 1.82, -0.34, 2.08);
+      prongShape.closePath();
+      g.add(makeExtruded(prongShape, 0.045, goldMat, 0.012));
+
+      const spearShape = new THREE.Shape();
+      spearShape.moveTo(0, 2.38);
+      spearShape.quadraticCurveTo(0.11, 1.98, 0.045, 1.62);
+      spearShape.lineTo(-0.045, 1.62);
+      spearShape.quadraticCurveTo(-0.11, 1.98, 0, 2.38);
+      spearShape.closePath();
+      g.add(makeExtruded(spearShape, 0.045, coreMat, 0.012));
+      break;
+    }
+
+    case 'urumi_whip': {
+      const hiltShape = new THREE.Shape();
+      hiltShape.moveTo(-0.09, -0.04);
+      hiltShape.lineTo(-0.12, 0.24);
+      hiltShape.lineTo(0.12, 0.24);
+      hiltShape.lineTo(0.09, -0.04);
+      hiltShape.closePath();
+      g.add(makeExtruded(hiltShape, 0.08, steelMat, 0.01));
+
+      const whipCurve1 = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.24, 0),
+        new THREE.Vector3(0.22, 0.65, 0.08),
+        new THREE.Vector3(-0.24, 1.15, -0.06),
+        new THREE.Vector3(0.18, 1.65, 0.05),
+        new THREE.Vector3(-0.08, 2.05, 0),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(whipCurve1, 28, 0.026, 8, false), coreMat));
+
+      const whipCurve2 = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.03, 0.24, 0),
+        new THREE.Vector3(-0.18, 0.62, -0.06),
+        new THREE.Vector3(0.2, 1.08, 0.07),
+        new THREE.Vector3(-0.12, 1.56, -0.04),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(whipCurve2, 24, 0.02, 6, false), glowMat));
+      break;
+    }
+
+    case 'bagh_nakh': {
+      const bar = makeLathe(
+        [
+          [0.045, -0.12],
+          [0.036, -0.09],
+          [0.036, 0.09],
+          [0.045, 0.12],
+        ],
+        12,
+        darkMetalMat
+      );
+      bar.rotation.z = Math.PI * 0.5;
+      bar.position.y = 0.08;
+      g.add(bar);
+
+      const clawShape = new THREE.Shape();
+      clawShape.moveTo(0, 0);
+      clawShape.quadraticCurveTo(0.06, 0.22, 0.01, 0.46);
+      clawShape.quadraticCurveTo(-0.04, 0.22, -0.03, 0);
+      clawShape.closePath();
+
+      for (let i = -1.5; i <= 1.5; i += 1) {
+        const claw = makeExtruded(clawShape, 0.02, coreMat, 0.004);
+        claw.position.set(i * 0.055, 0.1, 0);
+        claw.rotation.y = Math.PI * 0.5;
+        g.add(claw);
+      }
+      break;
+    }
+
+    case 'gandiva_bow': {
+      const bowCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.22, 1.15, 0),
+        new THREE.Vector3(-0.36, 0.85, 0),
+        new THREE.Vector3(-0.04, 0.45, 0),
+        new THREE.Vector3(-0.04, 0.15, 0),
+        new THREE.Vector3(-0.36, -0.25, 0),
+        new THREE.Vector3(-0.22, -0.55, 0),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(bowCurve, 28, 0.038, 8, false), glowMat));
+
+      const strCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.22, 1.15, 0),
+        new THREE.Vector3(-0.32, 0.3, 0),
+        new THREE.Vector3(-0.22, -0.55, 0),
+      ]);
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(strCurve, 8, 0.01, 4, false), coreMat));
+
+      const arrowShaft = makeLathe(
+        [
+          [0.024, -0.52],
+          [0.016, -0.45],
+          [0.018, 0.52],
+        ],
+        8,
+        coreMat
+      );
+      arrowShaft.rotation.z = Math.PI * 0.5;
+      arrowShaft.position.set(0.22, 0.3, 0);
+      g.add(arrowShaft);
+
+      const arrowHead = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.18, 4), coreMat);
+      arrowHead.rotation.z = -Math.PI * 0.5;
+      arrowHead.position.set(0.76, 0.3, 0);
+      g.add(arrowHead);
+      break;
+    }
+  }
+
+  return g;
+}
+
+export class FighterModel3D {
+  public group: THREE.Group;
+  private pelvis: THREE.Group;
+  private torsoPivot: THREE.Group;
+  private headPivot: THREE.Group;
+  private shoulderL: THREE.Group;
+  private elbowL: THREE.Group;
+  private shoulderR: THREE.Group;
+  private elbowR: THREE.Group;
+  private hipL: THREE.Group;
+  private kneeL: THREE.Group;
+  private hipR: THREE.Group;
+  private kneeR: THREE.Group;
+  private weaponMountR: THREE.Group;
+  private weaponMountL: THREE.Group;
+  private weaponMainMesh: THREE.Group;
+  private capeGroup: THREE.Group;
+  private capeSegments: THREE.Group[] = [];
+  private awakenGroup: THREE.Group;
+  private asuraSpectralGroup: THREE.Group | null = null;
+  private asuraSpectralArms: Array<{ shoulder: THREE.Group; elbow: THREE.Group; basePitch: number; side: number }> = [];
+  private arcaneRuneGroup: THREE.Group | null = null;
+  private maharathiHalo: THREE.Group | null = null;
+  private jetFlames: THREE.Mesh[] = [];
+  private blockShield: THREE.Group;
+  private blockRingMat: THREE.MeshPhysicalMaterial;
+  private blockFillMat: THREE.MeshBasicMaterial;
+  private slashArc: THREE.Mesh;
+  private contactShadow: THREE.Mesh;
+
+  private veinArmorMat!: THREE.MeshPhysicalMaterial;
+  private clothMats: THREE.MeshPhysicalMaterial[] = [];
+  private baseGlowColor: THREE.Color;
+  private prevX = 0;
+  private prevY = 0;
+  private build: FighterBuild;
+
+  constructor(build: FighterBuild) {
+    this.build = build;
+    this.baseGlowColor = new THREE.Color(build.colors.glow);
+    this.group = new THREE.Group();
+
+    const role = ROLES[build.role];
+    const elem = ELEMENTS[build.element];
+    // Reference archetype silhouette tuning (see ReferenceArmor)
+    const archetype: ReferenceArchetype = referenceArchetype(build.role);
+    const baseS = role.silhouette;
+    const s: typeof baseS =
+      archetype === 'vanguard'
+        ? { ...baseS, shoulderWidth: baseS.shoulderWidth * 1.12, torsoWidth: baseS.torsoWidth * 1.06, armThickness: baseS.armThickness * 1.08, legThickness: baseS.legThickness * 1.08, headScale: baseS.headScale * 0.94 }
+        : archetype === 'brawler'
+        ? { ...baseS, shoulderWidth: baseS.shoulderWidth * 1.06, torsoWidth: baseS.torsoWidth * 1.1, armThickness: baseS.armThickness * 1.18, legThickness: baseS.legThickness * 1.12, headScale: baseS.headScale * 0.92 }
+        : { ...baseS, torsoWidth: baseS.torsoWidth * 0.94, armThickness: baseS.armThickness * 0.97, legThickness: baseS.legThickness * 0.98 };
+
+    const clothTex = createArmorClothTexture(
+      blendToReference(build.colors.primary, 0.22),
+      REFERENCE_ARMOR.steel,
+      REFERENCE_ARMOR.trimWarm
+    );
+    const brushedTex = createBrushedMetalTexture();
+    const weaveTex = createClothWeaveTexture();
+    const chainmailTex = createChainmailTexture();
+
+    const isHeavyArchetype =
+      build.role === 'colossus_tanker' || build.role === 'heavy_knight' || build.role === 'asura_titan';
+    const isDuelistArchetype =
+      build.role === 'maharathi_warrior' || build.role === 'dual_swordist' || build.role === 'kalari_assassin';
+    const isHoodedArchetype =
+      build.role === 'kalari_assassin' || build.role === 'dual_swordist' || build.role === 'arcane_weaver';
+
+    const faceStyle: FaceMaskStyle =
+      build.role === 'asura_titan'
+        ? 'asura_mask'
+        : build.role === 'mecha_gunner'
+        ? 'cyber_visor'
+        : isHeavyArchetype
+        ? 'armored_helm'
+        : isHoodedArchetype
+        ? 'masked_nomad'
+        : 'human_warrior';
+
+    const veinPattern: ArmorVeinPattern =
+      build.role === 'asura_titan'
+        ? 'war_markings'
+        : build.role === 'maharathi_warrior' || build.role === 'arcane_weaver'
+        ? 'kavacha'
+        : build.role === 'kalari_assassin' || build.role === 'dual_swordist'
+        ? 'wraps'
+        : 'circuit';
+
+    const faceTex = createFaceMaskTexture(build.colors.primary, build.colors.visor, faceStyle);
+    const faceEmissiveTex = createFaceEmissiveTexture(build.colors.visor, faceStyle);
+    const veinTex = createArmorVeinEmissiveTexture(build.colors.glow, veinPattern);
+
+    // Distinct Physical PBR materials: metallic anodized armor + emissive energy veins vs sheen cloth vs leather
+    const tunicMat = new THREE.MeshPhysicalMaterial({
+      map: clothTex,
+      emissive: new THREE.Color(REFERENCE_ARMOR.trimWarm),
+      emissiveMap: veinTex,
+      emissiveIntensity: 0.16,
+      metalness: isHeavyArchetype || build.role === 'mecha_gunner' ? 0.72 : 0.14,
+      roughness: isHeavyArchetype || build.role === 'mecha_gunner' ? 0.32 : 0.72,
+      clearcoat: isHeavyArchetype || build.role === 'mecha_gunner' ? 0.65 : 0.08,
+      clearcoatRoughness: 0.2,
+      sheen: isHeavyArchetype ? 0 : 0.52,
+      sheenRoughness: 0.58,
+      roughnessMap: isHeavyArchetype ? brushedTex : weaveTex,
+      bumpMap: isHeavyArchetype ? brushedTex : weaveTex,
+      bumpScale: 0.008,
+    });
+    const trousersMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(REFERENCE_ARMOR.cloth),
+      metalness: 0.0,
+      roughness: 0.85,
+      sheen: 0.5,
+      sheenRoughness: 0.6,
+      sheenColor: new THREE.Color(build.colors.secondary),
+      bumpMap: weaveTex,
+      bumpScale: 0.007,
+    });
+    const trimMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(
+        build.role === 'maharathi_warrior' ? '#e6a825' : archetype === 'duelist' ? GOLD_FILIGREE : REFERENCE_ARMOR.steel
+      ),
+      emissive: new THREE.Color(REFERENCE_ARMOR.trimWarm),
+      emissiveIntensity: 0.1,
+      metalness: 0.86,
+      roughness: 0.24,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.18,
+      roughnessMap: brushedTex,
+    });
+    // Dark matte obsidian / battle-worn gunmetal layered armor plates
+    const obsidianMat = new THREE.MeshPhysicalMaterial({
+      color: isHeavyArchetype ? REFERENCE_ARMOR.plateDark : isDuelistArchetype ? REFERENCE_ARMOR.obsidian : REFERENCE_ARMOR.plateDark,
+      metalness: isHeavyArchetype ? 0.62 : 0.44,
+      roughness: isHeavyArchetype ? 0.46 : 0.54,
+      clearcoat: isDuelistArchetype ? 0.35 : 0.24,
+      clearcoatRoughness: 0.32,
+      roughnessMap: brushedTex,
+      bumpMap: brushedTex,
+      bumpScale: 0.011,
+    });
+    // Articulated dark chainmail & padded undersuit material for flexible joint gaps
+    const chainmailMat = new THREE.MeshPhysicalMaterial({
+      map: chainmailTex,
+      color: REFERENCE_ARMOR.joint,
+      metalness: 0.78,
+      roughness: 0.44,
+      bumpMap: chainmailTex,
+      bumpScale: 0.016,
+    });
+    // Carved molten-gold / neon-rune trim strips edging plates, gauntlets, belt, and knees
+    const trimColor =
+      build.role === 'maharathi_warrior'
+        ? '#ffd166'
+        : archetype === 'duelist'
+        ? GOLD_FILIGREE // subtle gold filigree trim (duelist)
+        : archetype === 'brawler'
+        ? blendToReference(build.colors.secondary, 0.55) // color-blocked accent (brawler)
+        : REFERENCE_ARMOR.steelLight; // neutral gray steel (vanguard)
+    const moltenTrimMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(trimColor),
+      emissive: new THREE.Color(build.role === 'maharathi_warrior' ? '#ff9e00' : REFERENCE_ARMOR.trimWarm),
+      emissiveIntensity: build.role === 'maharathi_warrior' ? 1.38 : 0.12,
+      metalness: 0.88,
+      roughness: 0.2,
+    });
+    const furCollarMat = new THREE.MeshPhysicalMaterial({
+      color: REFERENCE_ARMOR.warmShadow,
+      metalness: 0.0,
+      roughness: 0.92,
+      sheen: 0.72,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color(build.colors.secondary),
+      bumpMap: weaveTex,
+      bumpScale: 0.014,
+    });
+    const sashClothMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(
+        build.role === 'kalari_assassin' || build.role === 'maharathi_warrior' ? '#a61c3c' : REFERENCE_ARMOR.warmShadow
+      ).multiplyScalar(0.82),
+      metalness: 0.0,
+      roughness: 0.82,
+      sheen: 0.58,
+      sheenRoughness: 0.58,
+      bumpMap: weaveTex,
+      bumpScale: 0.008,
+    });
+    const leatherMat = new THREE.MeshPhysicalMaterial({
+      color: REFERENCE_ARMOR.leather,
+      metalness: 0.12,
+      roughness: 0.6,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.45,
+      bumpMap: weaveTex,
+      bumpScale: 0.006,
+    });
+    const headMat = new THREE.MeshPhysicalMaterial({
+      map: faceTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveMap: faceEmissiveTex,
+      emissiveIntensity: 1.65,
+      metalness: isHeavyArchetype || build.role === 'mecha_gunner' ? 0.68 : 0.06,
+      roughness: isHeavyArchetype || build.role === 'mecha_gunner' ? 0.3 : 0.62,
+      clearcoat: isHeavyArchetype || build.role === 'mecha_gunner' ? 0.6 : 0.0,
+    });
+    const glowMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(elem.color),
+      emissive: new THREE.Color(elem.color),
+      emissiveIntensity: 1.55,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.92,
+    });
+    this.veinArmorMat = tunicMat;
+    this.clothMats.push(trousersMat, obsidianMat, sashClothMat);
+
+    // Ground Contact Shadow anchoring the fighter's feet to pedestal/stage floor
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: createContactShadowTexture(),
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), shadowMat);
+    this.contactShadow.rotation.x = -Math.PI * 0.5;
+    this.contactShadow.position.y = 0.015;
+    this.group.add(this.contactShadow);
+
+    const hScale = role.height / 92;
+    const legLen = (isDuelistArchetype ? 0.82 : isHeavyArchetype ? 0.74 : 0.76) * hScale;
+    const torsoH = 0.96 * hScale;
+
+    // 1. Pelvis + Draped Coat / Nomad Split Skirt Tails (zero round donuts!)
+    this.pelvis = new THREE.Group();
+    this.pelvis.position.y = legLen * 2;
+    this.group.add(this.pelvis);
+
+    const pelvisMesh = buildLoftedAnatomy(
+      [
+        { y: -0.16, rx: 0.17 * s.torsoWidth, rzFront: 0.13, rzBack: 0.14, squareness: 0.26 },
+        { y: 0.0, rx: 0.24 * s.torsoWidth, rzFront: 0.15, rzBack: 0.16, squareness: 0.25 },
+        { y: 0.14, rx: 0.2 * s.torsoWidth, rzFront: 0.13, rzBack: 0.14, squareness: 0.22 },
+      ],
+      14,
+      obsidianMat
+    );
+    this.pelvis.add(pelvisMesh);
+
+    // Sculpted Obsidian Belt + Molten/Neon Carved Edge Trim + Buckle
+    const beltShape = new THREE.Shape();
+    beltShape.moveTo(-0.24 * s.torsoWidth, 0.055);
+    beltShape.lineTo(0.24 * s.torsoWidth, 0.055);
+    beltShape.lineTo(0.25 * s.torsoWidth, -0.055);
+    beltShape.lineTo(-0.25 * s.torsoWidth, -0.055);
+    beltShape.closePath();
+    const belt = makeExtruded(beltShape, 0.34 * s.torsoWidth, obsidianMat, 0.012);
+    belt.position.y = 0.09;
+    this.pelvis.add(belt);
+
+    const beltTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.51 * s.torsoWidth, 0.022, 0.36 * s.torsoWidth),
+      moltenTrimMat
+    );
+    beltTrim.position.y = 0.135;
+    this.pelvis.add(beltTrim);
+
+    // Layered Obsidian Armored Waist Tassets (Skirt Plates) with Glowing Trim Edge
+    for (const side of [-1, 1]) {
+      const tassetPlate = new THREE.Shape();
+      tassetPlate.moveTo(0, 0.04);
+      tassetPlate.lineTo(side * 0.22 * s.torsoWidth, 0.02);
+      tassetPlate.lineTo(side * 0.28 * s.torsoWidth, -0.46);
+      tassetPlate.lineTo(side * 0.06 * s.torsoWidth, -0.38);
+      tassetPlate.closePath();
+      const plateMesh = makeExtruded(tassetPlate, 0.22, obsidianMat, 0.01);
+      plateMesh.position.set(side * 0.1 * s.torsoWidth, 0.02, 0);
+      plateMesh.rotation.z = side * -0.14;
+      this.pelvis.add(plateMesh);
+
+      const trimEdge = makeExtruded(tassetPlate, 0.235, moltenTrimMat, 0.004);
+      trimEdge.position.set(side * 0.1 * s.torsoWidth, 0.0, 0);
+      trimEdge.scale.set(1.03, 0.96, 1);
+      trimEdge.rotation.z = side * -0.14;
+      this.pelvis.add(trimEdge);
+    }
+
+    // Diagonal Cloth Waist Kamarbandh Sash (Indian / Dark-Fantasy Concept Art!)
+    const tabardShape = new THREE.Shape();
+    tabardShape.moveTo(-0.14 * s.torsoWidth, 0.07);
+    tabardShape.lineTo(0.14 * s.torsoWidth, 0.07);
+    tabardShape.quadraticCurveTo(0.18 * s.torsoWidth, -0.34, 0.08 * s.torsoWidth, -0.72);
+    tabardShape.lineTo(-0.14 * s.torsoWidth, -0.6);
+    tabardShape.closePath();
+    const tabard = makeExtruded(tabardShape, 0.032, sashClothMat, 0.006);
+    tabard.position.z = 0.165 * s.torsoWidth;
+    this.pelvis.add(tabard);
+
+    // 2. Heroic V-Tapered Athletic Torso + Articulated Chainmail Waist Gap
+    this.torsoPivot = new THREE.Group();
+    this.torsoPivot.position.y = 0.14;
+    this.pelvis.add(this.torsoPivot);
+
+    // Deliberate dark chainmail / leather undersuit gap at the waist hinge for clean articulation
+    const waistMail = buildLoftedAnatomy(
+      [
+        { y: -0.08, rx: 0.175 * s.torsoWidth, rzFront: 0.125, rzBack: 0.13, squareness: 0.18 },
+        { y: 0.16, rx: 0.185 * s.torsoWidth, rzFront: 0.13, rzBack: 0.135, squareness: 0.18 },
+      ],
+      14,
+      isDuelistArchetype ? leatherMat : chainmailMat
+    );
+    this.torsoPivot.add(waistMail);
+
+    const chestMesh = buildLoftedAnatomy(
+      [
+        { y: torsoH * 0.1, rx: (isDuelistArchetype ? 0.16 : 0.19) * s.torsoWidth, rzFront: 0.13, rzBack: 0.135, squareness: 0.22 },
+        { y: torsoH * 0.3, rx: 0.245 * s.torsoWidth, rzFront: 0.17, rzBack: 0.155, squareness: 0.28 },
+        { y: torsoH * 0.65, rx: (isHeavyArchetype ? 0.44 : 0.39) * s.shoulderWidth, rzFront: 0.24, rzBack: 0.2, squareness: 0.34 },
+        { y: torsoH * 0.88, rx: (isHeavyArchetype ? 0.52 : 0.46) * s.shoulderWidth, rzFront: 0.23, rzBack: 0.21, squareness: 0.32 },
+        { y: torsoH, rx: 0.22 * s.shoulderWidth, rzFront: 0.145, rzBack: 0.145, squareness: 0.18 },
+      ],
+      16,
+      tunicMat
+    );
+    this.torsoPivot.add(chestMesh);
+
+    // Matte Obsidian Chestplate Base + Glowing Molten Trim Border (for every warrior!)
+    const breastShape = new THREE.Shape();
+    breastShape.moveTo(-0.34 * s.shoulderWidth, torsoH * 0.86);
+    breastShape.lineTo(0.34 * s.shoulderWidth, torsoH * 0.86);
+    breastShape.lineTo(0.22 * s.torsoWidth, torsoH * 0.36);
+    breastShape.lineTo(0, torsoH * 0.28);
+    breastShape.lineTo(-0.22 * s.torsoWidth, torsoH * 0.36);
+    breastShape.closePath();
+    const breastTrim = makeExtruded(breastShape, 0.05, moltenTrimMat, 0.008);
+    breastTrim.position.z = 0.2;
+    this.torsoPivot.add(breastTrim);
+    const breastPlate = makeExtruded(breastShape, 0.07, obsidianMat, 0.015);
+    breastPlate.scale.set(0.92, 0.92, 1);
+    breastPlate.position.set(0, torsoH * 0.03, 0.205);
+    this.torsoPivot.add(breastPlate);
+
+    // Role-Distinct Silhouettes & Armor Sets (all 8 roles are structurally unique!)
+    if (build.role === 'colossus_tanker') {
+      // COLOSSUS TANKER: Massive wide chest housing + multi-ring glowing Arc Reactor
+      const chassisShape = new THREE.Shape();
+      chassisShape.moveTo(-0.46 * s.torsoWidth, torsoH * 0.88);
+      chassisShape.lineTo(0.46 * s.torsoWidth, torsoH * 0.88);
+      chassisShape.lineTo(0.36 * s.torsoWidth, torsoH * 0.35);
+      chassisShape.lineTo(0, torsoH * 0.24);
+      chassisShape.lineTo(-0.36 * s.torsoWidth, torsoH * 0.35);
+      chassisShape.closePath();
+      const chassis = makeExtruded(chassisShape, 0.14, trimMat, 0.024);
+      chassis.position.z = 0.23;
+      this.torsoPivot.add(chassis);
+
+      const reactorFrame = makeLathe(
+        [
+          [0.18, -0.02],
+          [0.19, 0.01],
+          [0.14, 0.04],
+          [0.09, 0.02],
+        ],
+        16,
+        leatherMat
+      );
+      reactorFrame.rotation.x = Math.PI * 0.5;
+      reactorFrame.position.set(0, torsoH * 0.62, 0.3);
+      this.torsoPivot.add(reactorFrame);
+
+      const reactorCore = makeLathe(
+        [
+          [0.11, 0],
+          [0.12, 0.02],
+          [0.07, 0.045],
+        ],
+        14,
+        glowMat
+      );
+      reactorCore.rotation.x = Math.PI * 0.5;
+      reactorCore.position.set(0, torsoH * 0.62, 0.31);
+      this.torsoPivot.add(reactorCore);
+    } else if (build.role === 'heavy_knight') {
+      // HEAVY KNIGHT: Segmented medieval-cyber lamellar chest plate armor
+      for (let i = 0; i < 3; i++) {
+        const yOff = torsoH * (0.34 + i * 0.19);
+        const w = (0.31 + i * 0.05) * s.torsoWidth;
+        const ribShape = new THREE.Shape();
+        ribShape.moveTo(-w, yOff + 0.11);
+        ribShape.lineTo(w, yOff + 0.11);
+        ribShape.lineTo(w * 0.86, yOff - 0.03);
+        ribShape.lineTo(-w * 0.86, yOff - 0.03);
+        ribShape.closePath();
+        const rib = makeExtruded(ribShape, 0.08, trimMat, 0.015);
+        rib.position.z = 0.21 + i * 0.01;
+        this.torsoPivot.add(rib);
+      }
+    } else if (build.role === 'maharathi_warrior') {
+      // MAHARATHI WARRIOR: Layered golden Kavacha chestplate + central Surya jewel
+      for (const side of [-1, 1]) {
+        const kavaShape = new THREE.Shape();
+        kavaShape.moveTo(0, torsoH * 0.45);
+        kavaShape.lineTo(side * 0.36 * s.shoulderWidth, torsoH * 0.88);
+        kavaShape.lineTo(side * 0.32 * s.torsoWidth, torsoH * 0.44);
+        kavaShape.lineTo(0, torsoH * 0.25);
+        kavaShape.closePath();
+        const kavaPlate = makeExtruded(kavaShape, 0.07, trimMat, 0.016);
+        kavaPlate.position.z = 0.2;
+        this.torsoPivot.add(kavaPlate);
+      }
+      const suryaGem = makeLathe(
+        [
+          [0.085, -0.02],
+          [0.09, 0.02],
+          [0.03, 0.05],
+        ],
+        8,
+        glowMat
+      );
+      suryaGem.rotation.x = Math.PI * 0.5;
+      suryaGem.position.set(0, torsoH * 0.64, 0.25);
+      this.torsoPivot.add(suryaGem);
+    } else if (build.role === 'asura_titan') {
+      // ASURA TITAN: Fierce spiked chest collar + extra spectral arms (visible during Awaken!)
+      const skullBelt = makeLathe(
+        [
+          [0.1, -0.02],
+          [0.11, 0.02],
+          [0.04, 0.04],
+        ],
+        10,
+        glowMat
+      );
+      skullBelt.rotation.x = Math.PI * 0.5;
+      skullBelt.position.set(0, 0.06, 0.22);
+      this.pelvis.add(skullBelt);
+
+      this.asuraSpectralGroup = new THREE.Group();
+      this.asuraSpectralGroup.visible = false;
+      const specMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(elem.color),
+        emissive: new THREE.Color(build.colors.glow),
+        emissiveIntensity: 2.35,
+        transparent: true,
+        opacity: 0.68,
+        roughness: 0.15,
+      });
+
+      for (const tier of [0, 1]) {
+        for (const side of [-1, 1]) {
+          const sSh = new THREE.Group();
+          sSh.position.set(side * (0.46 + tier * 0.12) * s.shoulderWidth, torsoH * (0.94 - tier * 0.28), -0.18 - tier * 0.08);
+          sSh.rotation.z = side * (0.45 + tier * 0.38);
+
+          const up = buildLoftedAnatomy(
+            [
+              { y: -0.46, rx: 0.065, rzFront: 0.07, rzBack: 0.07 },
+              { y: -0.22, rx: 0.095, rzFront: 0.105, rzBack: 0.105 },
+              { y: 0, rx: 0.085, rzFront: 0.09, rzBack: 0.09 },
+            ],
+            10,
+            specMat
+          );
+          sSh.add(up);
+
+          const sEl = new THREE.Group();
+          sEl.position.y = -0.46;
+          sSh.add(sEl);
+
+          const low = buildLoftedAnatomy(
+            [
+              { y: -0.44, rx: 0.045, rzFront: 0.055, rzBack: 0.055 },
+              { y: -0.22, rx: 0.08, rzFront: 0.09, rzBack: 0.09 },
+              { y: 0, rx: 0.068, rzFront: 0.07, rzBack: 0.07 },
+            ],
+            10,
+            specMat
+          );
+          sEl.add(low);
+
+          const claw = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.24, 5), specMat);
+          claw.position.y = -0.56;
+          claw.rotation.x = Math.PI;
+          sEl.add(claw);
+
+          this.asuraSpectralGroup.add(sSh);
+          this.asuraSpectralArms.push({
+            shoulder: sSh,
+            elbow: sEl,
+            basePitch: -0.65 - tier * 0.3,
+            side,
+          });
+        }
+      }
+      this.torsoPivot.add(this.asuraSpectralGroup);
+    } else if (build.role === 'mecha_gunner') {
+      // MECHA GUNNER: Jet-Pack Twin Thrusters + Flickering Flame Cones + Chest Telemetry Bar
+      const hudBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.05), glowMat);
+      hudBar.position.set(0, torsoH * 0.7, 0.21);
+      this.torsoPivot.add(hudBar);
+
+      for (const side of [-1, 1]) {
+        const pod = makeLathe(
+          [
+            [0.065, -0.24],
+            [0.105, 0],
+            [0.085, 0.22],
+            [0.035, 0.27],
+          ],
+          12,
+          trimMat
+        );
+        pod.position.set(side * 0.17, torsoH * 0.62, -0.25);
+        pod.rotation.z = side * -0.16;
+        this.torsoPivot.add(pod);
+
+        const exhaust = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.26, 8), glowMat);
+        exhaust.position.set(side * 0.2, torsoH * 0.28, -0.25);
+        exhaust.rotation.x = Math.PI;
+        this.torsoPivot.add(exhaust);
+        this.jetFlames.push(exhaust);
+      }
+    } else if (build.role === 'dual_swordist') {
+      // DUAL SWORDIST: Crossed Cyber-Katana Back Scabbards + Angular Speed Vanes
+      for (const side of [-1, 1]) {
+        const sheathShape = new THREE.Shape();
+        sheathShape.moveTo(-0.026, -0.5);
+        sheathShape.lineTo(0.026, -0.5);
+        sheathShape.lineTo(0.034, 0.54);
+        sheathShape.lineTo(-0.034, 0.54);
+        sheathShape.closePath();
+        const sheath = makeExtruded(sheathShape, 0.035, leatherMat, 0.008);
+        sheath.position.set(side * 0.04, torsoH * 0.62, -0.22);
+        sheath.rotation.z = side * 0.52;
+        this.torsoPivot.add(sheath);
+      }
+    } else if (build.role === 'arcane_weaver') {
+      // ARCANE WEAVER: Orbiting 3D Floating Glowing Mantra Runes around torso
+      this.arcaneRuneGroup = new THREE.Group();
+      this.arcaneRuneGroup.position.set(0, torsoH * 0.55, 0);
+      const runeShape = new THREE.Shape();
+      runeShape.moveTo(0, 0.14);
+      runeShape.lineTo(0.08, 0);
+      runeShape.lineTo(0, -0.14);
+      runeShape.lineTo(-0.08, 0);
+      runeShape.closePath();
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const rune = makeExtruded(runeShape, 0.022, glowMat, 0.005);
+        rune.position.set(Math.cos(a) * 0.72, (i % 2 === 0 ? 0.12 : -0.12), Math.sin(a) * 0.72);
+        rune.rotation.y = -a;
+        this.arcaneRuneGroup.add(rune);
+      }
+      this.torsoPivot.add(this.arcaneRuneGroup);
+    } else {
+      // KALARI ASSASSIN: Waist Kunai Pouches & Sleek Wrapped Chest Sash
+      for (const side of [-1, 1]) {
+        const pouchShape = new THREE.Shape();
+        pouchShape.moveTo(-0.045, -0.06);
+        pouchShape.lineTo(0.045, -0.06);
+        pouchShape.lineTo(0.05, 0.06);
+        pouchShape.lineTo(-0.05, 0.06);
+        pouchShape.closePath();
+        const pouch = makeExtruded(pouchShape, 0.065, leatherMat, 0.008);
+        pouch.position.set(side * 0.24 * s.torsoWidth, 0.04, 0.06);
+        this.pelvis.add(pouch);
+      }
+    }
+
+    // Asymmetric Diagonal Cloth Sash Across Chest (Hades / Arcane style!)
+    const diagSash = new THREE.Shape();
+    diagSash.moveTo(0.4 * s.shoulderWidth, torsoH * 0.94);
+    diagSash.lineTo(0.21 * s.shoulderWidth, torsoH * 0.94);
+    diagSash.lineTo(-0.24 * s.torsoWidth, torsoH * 0.04);
+    diagSash.lineTo(-0.08 * s.torsoWidth, torsoH * 0.04);
+    diagSash.closePath();
+    const chestSash = makeExtruded(diagSash, 0.44 * s.torsoWidth, sashClothMat, 0.009);
+    chestSash.position.z = 0.03;
+    this.torsoPivot.add(chestSash);
+
+    // Sculpted Fur-Lined / Feathered Neck Collar (removed giant arch behind head!)
+    const collarGroup = new THREE.Group();
+    collarGroup.position.set(0, torsoH * 0.96, -0.02);
+    for (let t = -3; t <= 3; t++) {
+      const ang = t * 0.42;
+      const tuft = new THREE.Shape();
+      tuft.moveTo(-0.065, -0.04);
+      tuft.lineTo(0.065, -0.04);
+      tuft.lineTo(0.04, 0.13);
+      tuft.lineTo(0, 0.17);
+      tuft.lineTo(-0.04, 0.13);
+      tuft.closePath();
+      const furPiece = makeExtruded(tuft, 0.08, furCollarMat, 0.012);
+      furPiece.position.set(Math.sin(ang) * 0.22 * s.shoulderWidth, 0, -Math.cos(ang) * 0.16 - 0.02);
+      furPiece.rotation.y = ang;
+      furPiece.rotation.x = -0.35;
+      collarGroup.add(furPiece);
+    }
+    this.torsoPivot.add(collarGroup);
+
+    // Secondary Back-Mounted Emblem / Aura Crest Behind Shoulders (clear of head silhouette!)
+    if (build.role !== 'mecha_gunner' && build.role !== 'dual_swordist' && build.role !== 'arcane_weaver') {
+      const backCrest = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.022, 6, 6), moltenTrimMat);
+      backCrest.position.set(0, torsoH * 0.66, -0.26);
+      this.torsoPivot.add(backCrest);
+    }
+
+    // Flowing Tattered Concept-Art Cape / Scarf with Glowing Energy Edge
+    this.capeGroup = new THREE.Group();
+    this.capeGroup.position.set(0, torsoH * 0.95, -0.21);
+    this.torsoPivot.add(this.capeGroup);
+    const showScarfOrCape =
+      build.cape === 'royal_cape' ||
+      build.cape === 'cyber_scarf' ||
+      build.cape === 'none'; // Stylized warriors sport flowing tattered cape or kalari scarf cleanly!
+    if (showScarfOrCape) {
+      const isScarf = build.cape === 'cyber_scarf' || build.role === 'kalari_assassin' || build.cape === 'none';
+      const capeCloth = build.role === 'kalari_assassin' ? sashClothMat : obsidianMat;
+      let parentSeg: THREE.Group = this.capeGroup;
+      const segLen = 0.34;
+      const baseW = isScarf ? 0.16 : 0.42;
+      for (let idx = 0; idx < 4; idx++) {
+        const segPivot = new THREE.Group();
+        segPivot.position.set(0, idx === 0 ? 0 : -segLen, 0);
+        const wTop = baseW * (1 + idx * 0.05);
+        const wBot = baseW * (1 + (idx + 1) * 0.08);
+        const segShape = new THREE.Shape();
+        segShape.moveTo(-wTop, 0);
+        segShape.lineTo(wTop, 0);
+        segShape.lineTo(wBot, -segLen);
+        if (idx === 3) {
+          // Serrated tattered fangs at cape hem
+          segShape.lineTo(wBot * 0.45, -segLen * 0.72);
+          segShape.lineTo(0, -segLen * 1.15);
+          segShape.lineTo(-wBot * 0.42, -segLen * 0.78);
+        }
+        segShape.lineTo(-wBot * (isScarf && idx === 3 ? 0.55 : 1), -segLen);
+        segShape.closePath();
+        const segMesh = makeExtruded(segShape, 0.025, capeCloth, 0.005);
+        segPivot.add(segMesh);
+
+        // Thin glowing energy edge running along tattered cape border
+        const edgeGlow = makeExtruded(segShape, 0.012, moltenTrimMat, 0.002);
+        edgeGlow.scale.set(1.06, 1.03, 1);
+        edgeGlow.position.z = -0.01;
+        segPivot.add(edgeGlow);
+
+        parentSeg.add(segPivot);
+        this.capeSegments.push(segPivot);
+        parentSeg = segPivot;
+      }
+    } else if (build.cape === 'energy_wings') {
+      for (const side of [-1, 1]) {
+        const wingShape = new THREE.Shape();
+        wingShape.moveTo(0, 0);
+        wingShape.quadraticCurveTo(side * 0.55, 0.35, side * 1.05, 0.22);
+        wingShape.quadraticCurveTo(side * 0.55, -0.08, 0, -0.15);
+        wingShape.closePath();
+        const wing = makeExtruded(wingShape, 0.025, glowMat, 0.005);
+        wing.position.set(side * 0.18, 0.05, -0.06);
+        this.capeGroup.add(wing);
+      }
+    }
+
+    // 3. Sculpted Muscular Neck (Short & thick for Vanguard; agile for Duelists) + Head/Helm
+    const neckR = (isHeavyArchetype ? 0.145 : 0.105) * s.headScale;
+    const neck = buildLoftedAnatomy(
+      [
+        { y: torsoH - 0.02, rx: neckR * 1.12, rzFront: neckR, rzBack: neckR * 1.1 },
+        { y: torsoH + (isHeavyArchetype ? 0.12 : 0.16), rx: neckR * 0.92, rzFront: neckR * 0.9, rzBack: neckR },
+      ],
+      10,
+      leatherMat
+    );
+    this.torsoPivot.add(neck);
+
+    this.headPivot = new THREE.Group();
+    this.headPivot.position.y = torsoH + 0.09;
+    this.torsoPivot.add(this.headPivot);
+
+    const headR = 0.2 * s.headScale;
+    // Sculpted jaw -> cheekbones -> brow -> cranium (non-spherical human head!)
+    const headMesh = buildLoftedAnatomy(
+      [
+        { y: 0.0, rx: headR * 0.42, rzFront: headR * 0.72, rzBack: headR * 0.4, offsetZ: 0.03, squareness: 0.28 }, // chin/jaw
+        { y: headR * 0.55, rx: headR * 0.72, rzFront: headR * 0.88, rzBack: headR * 0.65, offsetZ: 0.02, squareness: 0.25 }, // cheekbones
+        { y: headR * 1.25, rx: headR * 0.78, rzFront: headR * 0.92, rzBack: headR * 0.92, squareness: 0.22 }, // brow/cranium
+        { y: headR * 1.85, rx: headR * 0.62, rzFront: headR * 0.72, rzBack: headR * 0.85, squareness: 0.15 },
+        { y: headR * 2.1, rx: 0.02, rzFront: 0.02, rzBack: 0.02 },
+      ],
+      14,
+      headMat
+    );
+    // Rotate head mesh so face UV aligns cleanly forward (+Z)
+    headMesh.rotation.y = Math.PI * 0.5;
+    this.headPivot.add(headMesh);
+
+    if (isHoodedArchetype) {
+      // Pointed Draped Nomad / Assassin Hood Cowl (extruded sculpted mantle, NOT a ball!)
+      const hoodMesh = buildLoftedAnatomy(
+        [
+          { y: -0.04, rx: headR * 1.15, rzFront: headR * 0.95, rzBack: headR * 1.25, offsetZ: -0.03, squareness: 0.25 },
+          { y: headR * 1.1, rx: headR * 1.1, rzFront: headR * 0.92, rzBack: headR * 1.45, offsetZ: -0.05, squareness: 0.28 },
+          { y: headR * 2.15, rx: headR * 0.55, rzFront: headR * 0.45, rzBack: headR * 1.2, offsetZ: -0.14, squareness: 0.3 },
+          { y: headR * 2.45, rx: 0.03, rzFront: 0.03, rzBack: 0.08, offsetZ: -0.22 },
+        ],
+        12,
+        tunicMat
+      );
+      this.headPivot.add(hoodMesh);
+    } else if (!isHeavyArchetype) {
+      // Warrior Prince Sculpted Hair + Topknot / Swept Locks (Image 6!)
+      const hairCap = buildLoftedAnatomy(
+        [
+          { y: headR * 1.25, rx: headR * 0.82, rzFront: headR * 0.86, rzBack: headR * 1.02, offsetZ: -0.02, squareness: 0.2 },
+          { y: headR * 1.95, rx: headR * 0.72, rzFront: headR * 0.78, rzBack: headR * 0.92, offsetZ: -0.03, squareness: 0.25 },
+          { y: headR * 2.2, rx: 0.04, rzFront: 0.04, rzBack: 0.06, offsetZ: -0.05 },
+        ],
+        12,
+        leatherMat
+      );
+      this.headPivot.add(hairCap);
+    }
+
+    if (build.role === 'asura_titan') {
+      // Sweeping dark-metallic + glowing tip Asura Demon Horns
+      for (const side of [-1, 1]) {
+        const hornCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.15, headR * 1.55, 0.05),
+          new THREE.Vector3(side * 0.32, headR * 2.3, 0.12),
+          new THREE.Vector3(side * 0.22, headR * 2.9, -0.05),
+        ]);
+        this.headPivot.add(new THREE.Mesh(new THREE.TubeGeometry(hornCurve, 12, 0.042, 8, false), trimMat));
+        const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.16, 6), glowMat);
+        hornTip.position.set(side * 0.22, headR * 2.95, -0.05);
+        this.headPivot.add(hornTip);
+      }
+    } else if (build.role === 'maharathi_warrior') {
+      // Ornate Golden Tiered Indian Royal Crown (Mukut) + Surya Gem + Glowing Chakra Halo
+      const mukutBase = makeLathe(
+        [
+          [headR * 0.92, headR * 1.68],
+          [headR * 0.96, headR * 1.92],
+          [headR * 0.72, headR * 2.25],
+          [headR * 0.45, headR * 2.55],
+          [0.03, headR * 3.05],
+        ],
+        12,
+        trimMat
+      );
+      this.headPivot.add(mukutBase);
+
+      const mukutWing = new THREE.Shape();
+      mukutWing.moveTo(-0.24, headR * 1.75);
+      mukutWing.lineTo(-0.14, headR * 2.35);
+      mukutWing.lineTo(0, headR * 2.6);
+      mukutWing.lineTo(0.14, headR * 2.35);
+      mukutWing.lineTo(0.24, headR * 1.75);
+      mukutWing.closePath();
+      const crest = makeExtruded(mukutWing, 0.08, trimMat, 0.012);
+      crest.position.z = 0.08;
+      this.headPivot.add(crest);
+
+      // Back-mounted Golden Chakra Emblem behind shoulders (clear of crown/head!)
+      this.maharathiHalo = new THREE.Group();
+      this.maharathiHalo.position.set(0, torsoH * 0.68, -0.28);
+      const outerChakra = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.024, 8, 28), moltenTrimMat);
+      const innerChakra = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.016, 6, 8), trimMat);
+      this.maharathiHalo.add(outerChakra, innerChakra);
+      this.torsoPivot.add(this.maharathiHalo);
+    } else if (build.role === 'heavy_knight') {
+      // Medieval-Cyber Horned Helm + Segmented Dorsal Energy Crest
+      const crestShape = new THREE.Shape();
+      crestShape.moveTo(-0.04, headR * 1.95);
+      crestShape.lineTo(-0.16, headR * 2.7);
+      crestShape.lineTo(0.2, headR * 2.5);
+      crestShape.lineTo(0.14, headR * 1.95);
+      crestShape.closePath();
+      const crest = makeExtruded(crestShape, 0.045, glowMat, 0.01);
+      crest.rotation.y = Math.PI * 0.5;
+      this.headPivot.add(crest);
+
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 6), trimMat);
+        horn.position.set(side * 0.19, headR * 2.05, 0.04);
+        horn.rotation.z = side * -0.58;
+        horn.rotation.x = 0.25;
+        this.headPivot.add(horn);
+      }
+    } else if (build.role === 'mecha_gunner') {
+      // Cyber Comms Fin Antenna
+      const fin = makeExtruded(
+        new THREE.Shape().moveTo(0, headR * 1.3).lineTo(0.04, headR * 2.65).lineTo(0.12, headR * 1.45),
+        0.025,
+        glowMat,
+        0.004
+      );
+      fin.position.set(headR * 0.82, 0, -0.02);
+      fin.rotation.y = Math.PI * 0.5;
+      this.headPivot.add(fin);
+    } else if (build.role === 'dual_swordist') {
+      // Cyber-Ninja Samurai Forehead Crest
+      const vFin = new THREE.Shape();
+      vFin.moveTo(0, headR * 1.55);
+      vFin.lineTo(-0.22, headR * 2.25);
+      vFin.lineTo(-0.05, headR * 1.72);
+      vFin.lineTo(0.05, headR * 1.72);
+      vFin.lineTo(0.22, headR * 2.25);
+      vFin.closePath();
+      const cyberCrest = makeExtruded(vFin, 0.025, glowMat, 0.005);
+      cyberCrest.position.z = headR * 0.86;
+      this.headPivot.add(cyberCrest);
+    } else if (build.role === 'arcane_weaver') {
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.022, 6, 20), glowMat);
+      halo.rotation.x = Math.PI * 0.5;
+      halo.position.y = headR * 2.45;
+      this.headPivot.add(halo);
+    }
+
+    // 4. Sculpted Muscular Human Arms + Asymmetric Oversized Lead Pauldron + Heavy Gauntlets!
+    const makeArm = (side: -1 | 1) => {
+      const shoulder = new THREE.Group();
+      shoulder.position.set(side * 0.48 * s.shoulderWidth, torsoH * 0.87, 0);
+      this.torsoPivot.add(shoulder);
+
+      if (side === 1) {
+        // ASYMMETRIC LEAD ARM: Oversized 2-layer obsidian shoulder pauldron + molten rune trim
+        const pShape = new THREE.Shape();
+        pShape.moveTo(-0.16, 0.06);
+        pShape.lineTo(0.02, 0.18);
+        pShape.lineTo(0.28 * s.armThickness, -0.06);
+        pShape.lineTo(0.2 * s.armThickness, -0.22);
+        pShape.lineTo(-0.08, -0.14);
+        pShape.closePath();
+        shoulder.add(makeExtruded(pShape, 0.28 * s.armThickness, obsidianMat, 0.015));
+
+        const pTrim = makeExtruded(pShape, 0.29 * s.armThickness, moltenTrimMat, 0.004);
+        pTrim.position.y = -0.02;
+        pTrim.scale.set(1.04, 0.94, 1);
+        shoulder.add(pTrim);
+
+        const tier2 = makeExtruded(pShape, 0.26 * s.armThickness, obsidianMat, 0.012);
+        tier2.position.set(0.08, -0.11, 0);
+        tier2.scale.multiplyScalar(0.84);
+        shoulder.add(tier2);
+      } else {
+        // ASYMMETRIC OFFHAND: Sleek minimal strapped cloth/leather shoulder wrap
+        const capShape = new THREE.Shape();
+        capShape.moveTo(-0.1, 0.02);
+        capShape.lineTo(0, 0.09);
+        capShape.lineTo(0.14 * s.armThickness, -0.04);
+        capShape.lineTo(0.08 * s.armThickness, -0.1);
+        capShape.closePath();
+        const cap = makeExtruded(capShape, 0.18 * s.armThickness, leatherMat, 0.01);
+        cap.scale.x = -1;
+        shoulder.add(cap);
+      }
+
+      if (build.role === 'colossus_tanker') {
+        const armPiston = makeLathe(
+          [
+            [0.025, -0.44],
+            [0.03, -0.26],
+            [0.045, -0.24],
+            [0.045, -0.08],
+            [0.03, -0.06],
+          ],
+          8,
+          trimMat
+        );
+        armPiston.position.set(side * 0.1 * s.armThickness, 0, 0);
+        shoulder.add(armPiston);
+      }
+
+      // Muscular Sculpted Bicep / Tricep Loft
+      const upperArm = buildLoftedAnatomy(
+        [
+          { y: -0.48, rx: 0.082 * s.armThickness, rzFront: 0.085 * s.armThickness, rzBack: 0.085 * s.armThickness, squareness: 0.22 },
+          { y: -0.26, rx: 0.118 * s.armThickness, rzFront: 0.132 * s.armThickness, rzBack: 0.122 * s.armThickness, squareness: 0.24 },
+          { y: -0.04, rx: 0.11 * s.armThickness, rzFront: 0.12 * s.armThickness, rzBack: 0.115 * s.armThickness, squareness: 0.22 },
+        ],
+        12,
+        tunicMat
+      );
+      shoulder.add(upperArm);
+
+      const elbow = new THREE.Group();
+      elbow.position.y = -0.48;
+      shoulder.add(elbow);
+
+      // Deliberate dark chainmail / leather undersuit joint sleeve at elbow crease
+      const elbowJoint = buildLoftedAnatomy(
+        [
+          { y: -0.07, rx: 0.068 * s.armThickness, rzFront: 0.072 * s.armThickness, rzBack: 0.072 * s.armThickness, squareness: 0.12 },
+          { y: 0.06, rx: 0.072 * s.armThickness, rzFront: 0.075 * s.armThickness, rzBack: 0.075 * s.armThickness, squareness: 0.12 },
+        ],
+        10,
+        isDuelistArchetype ? leatherMat : chainmailMat
+      );
+      elbow.add(elbowJoint);
+
+      // Oversized Heavy Obsidian Forearm Gauntlet starting below elbow gap + Glowing Trim Cuff
+      const foreArm = buildLoftedAnatomy(
+        [
+          { y: -0.46, rx: 0.095 * s.armThickness, rzFront: 0.105 * s.armThickness, rzBack: 0.105 * s.armThickness, squareness: 0.36 },
+          { y: -0.24, rx: 0.112 * s.armThickness, rzFront: 0.122 * s.armThickness, rzBack: 0.122 * s.armThickness, squareness: 0.35 },
+          { y: -0.05, rx: 0.086 * s.armThickness, rzFront: 0.092 * s.armThickness, rzBack: 0.092 * s.armThickness, squareness: 0.3 },
+        ],
+        12,
+        obsidianMat
+      );
+      elbow.add(foreArm);
+
+      const gauntletCuff = new THREE.Mesh(
+        new THREE.TorusGeometry(0.098 * s.armThickness, 0.015, 6, 14),
+        moltenTrimMat
+      );
+      gauntletCuff.rotation.x = Math.PI * 0.5;
+      gauntletCuff.position.y = -0.38;
+      elbow.add(gauntletCuff);
+
+      // Sculpted Gauntleted Fist gripping weapon
+      const handShape = new THREE.Shape();
+      handShape.moveTo(-0.05, 0);
+      handShape.lineTo(0.06, 0);
+      handShape.lineTo(0.085, -0.07);
+      handShape.lineTo(0.065, -0.15);
+      handShape.lineTo(-0.045, -0.14);
+      handShape.lineTo(-0.07, -0.05);
+      handShape.closePath();
+      const handMesh = makeExtruded(handShape, 0.082 * s.armThickness, obsidianMat, 0.008);
+      handMesh.position.y = -0.45;
+      handMesh.rotation.y = Math.PI * 0.5;
+      elbow.add(handMesh);
+
+      const mount = new THREE.Group();
+      mount.position.set(0, -0.5, 0.02);
+      elbow.add(mount);
+
+      return { shoulder, elbow, mount };
+    };
+
+    const armR = makeArm(1);
+    const armL = makeArm(-1);
+    this.shoulderR = armR.shoulder;
+    this.elbowR = armR.elbow;
+    this.weaponMountR = armR.mount;
+    this.shoulderL = armL.shoulder;
+    this.elbowL = armL.elbow;
+    this.weaponMountL = armL.mount;
+
+    // Scale up heavy weapons so they look massive and imposing in character hands!
+    const heavyScaleWeapons: WeaponId[] = [
+      'colossal_greatsword',
+      'colossal_gada',
+      'rocket_hammer',
+      'vajra_trishul',
+      'urumi_whip',
+    ];
+    const wpnScale = heavyScaleWeapons.includes(build.weapon) ? 1.28 : 1.14;
+    this.weaponMainMesh = buildWeaponMesh3D(build.weapon, elem.color, build.colors.glow);
+    this.weaponMainMesh.rotation.x = Math.PI * 0.5;
+    this.weaponMainMesh.scale.setScalar(wpnScale);
+    this.weaponMountR.add(this.weaponMainMesh);
+
+    if (build.weapon === 'twin_daggers' || build.weapon === 'bagh_nakh') {
+      const offWeapon = buildWeaponMesh3D(build.weapon, elem.color, build.colors.glow);
+      offWeapon.rotation.x = Math.PI * 0.5;
+      offWeapon.scale.setScalar(wpnScale);
+      this.weaponMountL.add(offWeapon);
+    }
+
+    // 5. Muscular Legs + Obsidian Knee Trim + Layered Armored Shin Greaves + Martial Boots!
+    const makeLeg = (side: -1 | 1) => {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.2 * s.torsoWidth, -0.04, 0);
+      this.pelvis.add(hip);
+
+      const thigh = buildLoftedAnatomy(
+        [
+          { y: -legLen, rx: 0.105 * s.legThickness, rzFront: 0.11 * s.legThickness, rzBack: 0.1 * s.legThickness, squareness: 0.22 },
+          { y: -legLen * 0.5, rx: 0.17 * s.legThickness, rzFront: 0.185 * s.legThickness, rzBack: 0.145 * s.legThickness, squareness: 0.26 },
+          { y: -0.04, rx: 0.175 * s.legThickness, rzFront: 0.17 * s.legThickness, rzBack: 0.16 * s.legThickness, squareness: 0.24 },
+        ],
+        12,
+        trousersMat
+      );
+      hip.add(thigh);
+
+      const knee = new THREE.Group();
+      knee.position.y = -legLen;
+      hip.add(knee);
+
+      // Deliberate dark chainmail / gambeson undersuit joint sleeve at knee bend
+      const kneeJoint = buildLoftedAnatomy(
+        [
+          { y: -0.08, rx: 0.088 * s.legThickness, rzFront: 0.09 * s.legThickness, rzBack: 0.09 * s.legThickness, squareness: 0.14 },
+          { y: 0.07, rx: 0.096 * s.legThickness, rzFront: 0.098 * s.legThickness, rzBack: 0.098 * s.legThickness, squareness: 0.14 },
+        ],
+        10,
+        isDuelistArchetype ? leatherMat : chainmailMat
+      );
+      knee.add(kneeJoint);
+
+      // Floating Dark Obsidian Knee Cop inlaid with Thin Glowing Trim Edge
+      const kShape = new THREE.Shape();
+      kShape.moveTo(0, 0.095);
+      kShape.lineTo(0.105 * s.legThickness, 0.035);
+      kShape.lineTo(0.08 * s.legThickness, -0.095);
+      kShape.lineTo(-0.08 * s.legThickness, -0.095);
+      kShape.lineTo(-0.105 * s.legThickness, 0.035);
+      kShape.closePath();
+      const kTrim = makeExtruded(kShape, 0.06, moltenTrimMat, 0.004);
+      kTrim.position.z = 0.098 * s.legThickness;
+      knee.add(kTrim);
+      const kneePlate = makeExtruded(kShape, 0.075, obsidianMat, 0.01);
+      kneePlate.scale.set(0.88, 0.88, 1);
+      kneePlate.position.z = 0.108 * s.legThickness;
+      knee.add(kneePlate);
+
+      // Sculpted Calf + Front Armored Shin Greave Plate below knee gap
+      const shin = buildLoftedAnatomy(
+        [
+          { y: -legLen, rx: 0.082 * s.legThickness, rzFront: 0.085 * s.legThickness, rzBack: 0.085 * s.legThickness, squareness: 0.28 },
+          { y: -legLen * 0.36, rx: 0.118 * s.legThickness, rzFront: 0.105 * s.legThickness, rzBack: 0.155 * s.legThickness, squareness: 0.32 },
+          { y: -0.06, rx: 0.102 * s.legThickness, rzFront: 0.102 * s.legThickness, rzBack: 0.102 * s.legThickness, squareness: 0.26 },
+        ],
+        12,
+        obsidianMat
+      );
+      knee.add(shin);
+
+      const greaveShape = new THREE.Shape();
+      greaveShape.moveTo(-0.065 * s.legThickness, -0.1);
+      greaveShape.lineTo(0.065 * s.legThickness, -0.1);
+      greaveShape.lineTo(0.045 * s.legThickness, -legLen * 0.88);
+      greaveShape.lineTo(-0.045 * s.legThickness, -legLen * 0.88);
+      greaveShape.closePath();
+      const greaveTrim = makeExtruded(greaveShape, 0.03, moltenTrimMat, 0.004);
+      greaveTrim.position.z = 0.095 * s.legThickness;
+      knee.add(greaveTrim);
+      const greavePlate = makeExtruded(greaveShape, 0.04, obsidianMat, 0.008);
+      greavePlate.scale.set(0.84, 0.94, 1);
+      greavePlate.position.z = 0.105 * s.legThickness;
+      knee.add(greavePlate);
+
+      if (build.role === 'colossus_tanker') {
+        const legPiston = makeLathe(
+          [
+            [0.026, -legLen * 0.85],
+            [0.028, -legLen * 0.5],
+            [0.048, -legLen * 0.45],
+            [0.048, -0.12],
+          ],
+          8,
+          trimMat
+        );
+        legPiston.position.set(side * 0.11 * s.legThickness, 0, -0.02);
+        knee.add(legPiston);
+      } else if (isHeavyArchetype || isDuelistArchetype) {
+        const tassetShape = new THREE.Shape();
+        tassetShape.moveTo(-0.085 * s.legThickness, -0.06);
+        tassetShape.lineTo(0.085 * s.legThickness, -0.06);
+        tassetShape.lineTo(0.065 * s.legThickness, -0.4);
+        tassetShape.lineTo(-0.065 * s.legThickness, -0.4);
+        tassetShape.closePath();
+        const tasset = makeExtruded(
+          tassetShape,
+          0.055,
+          isDuelistArchetype ? trimMat : obsidianMat,
+          0.01
+        );
+        tasset.position.z = 0.145 * s.legThickness;
+        hip.add(tasset);
+      }
+      if (build.role === 'kalari_assassin') {
+        for (const wrapY of [-legLen * 0.3, -legLen * 0.58]) {
+          const wrapRing = new THREE.Mesh(
+            new THREE.TorusGeometry(0.095 * s.legThickness, 0.016, 6, 12),
+            glowMat
+          );
+          wrapRing.rotation.x = Math.PI * 0.44;
+          wrapRing.position.y = wrapY;
+          knee.add(wrapRing);
+        }
+      }
+
+      // Sculpted Martial Boot + Armored Vanguard Steel Sabatons
+      const bootShape = new THREE.Shape();
+      bootShape.moveTo(-0.1, 0.045);
+      bootShape.lineTo(0.09, 0.045);
+      bootShape.quadraticCurveTo(0.16, -0.01, 0.3, -0.035);
+      bootShape.lineTo(0.31, -0.09);
+      bootShape.lineTo(-0.11, -0.09);
+      bootShape.closePath();
+      const bootMesh = makeExtruded(
+        bootShape,
+        0.16 * s.legThickness,
+        isHeavyArchetype ? obsidianMat : leatherMat,
+        0.012
+      );
+      bootMesh.rotation.y = -Math.PI * 0.5;
+      bootMesh.position.set(0, -legLen - 0.02, 0.02);
+      knee.add(bootMesh);
+
+      if (isHeavyArchetype) {
+        // Layered steel sabaton toe cap over boot front
+        const sabShape = new THREE.Shape();
+        sabShape.moveTo(0.08, 0.05);
+        sabShape.quadraticCurveTo(0.2, 0.01, 0.32, -0.03);
+        sabShape.lineTo(0.32, -0.06);
+        sabShape.lineTo(0.07, -0.05);
+        sabShape.closePath();
+        const sabaton = makeExtruded(sabShape, 0.18 * s.legThickness, trimMat, 0.008);
+        sabaton.rotation.y = -Math.PI * 0.5;
+        sabaton.position.set(0, -legLen - 0.015, 0.02);
+        knee.add(sabaton);
+      }
+
+      return { hip, knee };
+    };
+
+    const lLeg = makeLeg(-1);
+    const rLeg = makeLeg(1);
+    this.hipL = lLeg.hip;
+    this.kneeL = lLeg.knee;
+    this.hipR = rLeg.hip;
+    this.kneeR = rLeg.knee;
+
+    // Radiant AWAKEN Halo & Chakra Ring
+    this.awakenGroup = new THREE.Group();
+    this.awakenGroup.position.set(0, torsoH * 1.1, -0.32);
+    this.awakenGroup.visible = false;
+    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.045, 8, 36), glowMat);
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.03, 6, 8), glowMat);
+    const awakenLight = new THREE.PointLight(new THREE.Color(elem.color), 1.65, 6.5);
+    awakenLight.position.set(0, 0, 0.6);
+    this.awakenGroup.add(outerRing, innerRing, awakenLight);
+    this.pelvis.add(this.awakenGroup);
+
+    // Sculpted Hexagonal Holographic Aegis Barrier
+    this.blockShield = new THREE.Group();
+    this.blockShield.position.set(0, legLen * 1.48, 0.78);
+    this.blockShield.visible = false;
+    this.blockRingMat = new THREE.MeshPhysicalMaterial({
+      color: 0x00f0ff,
+      emissive: 0x00f0ff,
+      emissiveIntensity: 1.65,
+      roughness: 0.15,
+      side: THREE.DoubleSide,
+    });
+    this.blockFillMat = new THREE.MeshBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const hexOuter = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.88, 6), this.blockRingMat);
+    const hexInner = new THREE.Mesh(new THREE.RingGeometry(0.44, 0.5, 6), this.blockRingMat);
+    const hexCore = new THREE.Mesh(new THREE.CircleGeometry(0.76, 6), this.blockFillMat);
+    this.blockShield.add(hexOuter, hexInner, hexCore);
+    this.group.add(this.blockShield);
+
+    // Dynamic 3D Elemental Slash Crescent Arc
+    const arcGeo = new THREE.RingGeometry(0.95, 1.62, 24, 1, -0.85, 1.9);
+    const arcMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(build.colors.glow),
+      emissive: new THREE.Color(elem.color),
+      emissiveIntensity: 1.75,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.slashArc = new THREE.Mesh(arcGeo, arcMat);
+    this.slashArc.position.set(0.12, torsoH * 0.65, 0.35);
+    this.slashArc.visible = false;
+    this.torsoPivot.add(this.slashArc);
+  }
+
+  public updatePose(pose: FighterPose3D): void {
+    const role = ROLES[this.build.role];
+    const legLen = 0.76 * (role.height / 92);
+    const {
+      x,
+      y,
+      facing,
+      anim,
+      animTime,
+      attackProgress = 0,
+      attackVariant = 'neutral_1',
+      awakening = false,
+      hitFlash = 0,
+      blocking = false,
+      counterStance = false,
+    } = pose;
+
+    this.group.position.set(x, y, 0);
+    this.group.rotation.y = facing === 1 ? Math.PI * 0.4 : -Math.PI * 0.4;
+
+    // Anchor ground contact shadow at stage floor y = 0 and scale/fade with jump height
+    const groundOffset = Math.max(0, y);
+    this.contactShadow.position.y = -y + 0.015;
+    const shadowScale = Math.max(0.42, 1 - groundOffset * 0.12);
+    this.contactShadow.scale.set(shadowScale, shadowScale, 1);
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
+      0.18,
+      0.85 - groundOffset * 0.16
+    );
+
+    const floatOffset = role.silhouette.floatOffset > 0 ? Math.sin(animTime * 3.5) * 0.14 + 0.18 : 0;
+
+    let pelvisY = legLen * 1.7 + floatOffset;
+    let torsoX = 0.22;
+    let torsoY = 0.36;
+    let headX = -0.12;
+
+    // Wide Grounded Martial-Arts Combat Stance Legs
+    let hipRX = -0.68;
+    let hipRZ = -0.17;
+    let kneeRX = 1.02;
+    let hipLX = 0.66;
+    let hipLZ = 0.17;
+    let kneeLX = 0.68;
+
+    let shRX = -0.82;
+    let shRZ = -0.14;
+    let elRX = -0.95;
+    let shLX = -1.32;
+    let shLZ = 0.18;
+    let elLX = -1.62;
+
+    const wpn = this.build.weapon;
+    const isHeavyMace = wpn === 'rocket_hammer' || wpn === 'colossal_gada';
+    const isHeavyWpn = wpn === 'colossal_greatsword' || isHeavyMace;
+    const isDualWpn = wpn === 'twin_daggers' || wpn === 'bagh_nakh';
+
+    if (anim === 'idle') {
+      const b = Math.sin(animTime * 3.5);
+      pelvisY += b * 0.04;
+      if (wpn === 'cyber_railgun') {
+        torsoY = 0.44;
+        shRX = -1.42 + b * 0.03;
+        elRX = -0.3;
+        shLX = -1.18 + b * 0.03;
+        elLX = -0.78;
+      } else if (wpn === 'gandiva_bow') {
+        torsoY = 0.48;
+        shLX = -1.42 + b * 0.03;
+        elLX = -0.38;
+        shRX = -1.18;
+        elRX = -1.52;
+      } else if (wpn === 'tower_shield') {
+        torsoY = 0.32;
+        shRX = -1.32 + b * 0.04;
+        shRZ = -0.32;
+        elRX = -1.42;
+        shLX = -1.25;
+        elLX = -1.55;
+      } else if (isHeavyMace) {
+        // Rests heavy Colossal Gada / Rocket Hammer over shoulder + offhand guard raised!
+        torsoY = 0.36;
+        shRX = -2.22 + b * 0.04;
+        elRX = -1.72;
+        shLX = -1.28 - b * 0.04;
+        elLX = -1.58;
+      } else if (wpn === 'colossal_greatsword') {
+        // Heroic wide stance diagonal heavy guard + raised offhand fighting guard
+        torsoY = 0.36;
+        shRX = -0.62 + b * 0.05;
+        elRX = -1.25;
+        shLX = -1.28 - b * 0.04;
+        elLX = -1.56;
+      } else if (wpn === 'vajra_trishul') {
+        torsoY = 0.4;
+        shRX = -0.92 + b * 0.05;
+        elRX = -1.12;
+        shLX = -1.32 - b * 0.04;
+        elLX = -1.55;
+      } else if (wpn === 'sudarshana_chakram') {
+        torsoY = 0.34;
+        shRX = -1.15 + b * 0.06;
+        elRX = -0.65;
+        shLX = -1.32;
+        elLX = -1.6;
+      } else if (isDualWpn || this.build.role === 'kalari_assassin') {
+        // Extra low agile crouched martial prowler stance
+        pelvisY -= 0.12;
+        torsoX = 0.3;
+        hipRX = -0.78;
+        kneeRX = 1.16;
+        hipLX = 0.72;
+        kneeLX = 0.76;
+        shRX = -0.92 + b * 0.06;
+        elRX = -1.15;
+        shLX = -1.32 - b * 0.06;
+        elLX = -1.58;
+      } else {
+        shRX = -0.82 + b * 0.06;
+        shLX = -1.32 - b * 0.05;
+        elLX = -1.62;
+      }
+    } else if (anim === 'walk' || anim === 'run') {
+      hipRZ = -0.05;
+      hipLZ = 0.05;
+      shLZ = 0;
+      const freq = anim === 'run' ? 12.5 : 8.5;
+      const amp = anim === 'run' ? 0.78 : 0.48;
+      const p = animTime * freq;
+      torsoX = anim === 'run' ? 0.34 : 0.18;
+      hipRX = -Math.sin(p) * amp - 0.1;
+      kneeRX = 0.4 + Math.max(0, Math.cos(p)) * 0.65;
+      hipLX = Math.sin(p) * amp - 0.1;
+      kneeLX = 0.4 + Math.max(0, -Math.cos(p)) * 0.65;
+      shRX = Math.sin(p) * 0.45 - 0.5;
+      shLX = -Math.sin(p) * 0.45 - 0.5;
+    } else if (anim === 'crouch') {
+      pelvisY = legLen * 1.32;
+      torsoX = 0.42;
+      hipRX = -1.05;
+      kneeRX = 1.45;
+      hipLX = 0.25;
+      kneeLX = 1.15;
+    } else if (anim === 'jump') {
+      torsoX = 0.14;
+      hipRX = -0.9;
+      kneeRX = 1.15;
+      hipLX = 0.35;
+      kneeLX = 0.75;
+      shRX = -1.4;
+      shLX = -1.2;
+    } else if (anim === 'fall') {
+      hipRX = -0.35;
+      kneeRX = 0.45;
+      hipLX = 0.45;
+      kneeLX = 0.38;
+      shRX = -1.9;
+      shLX = -1.6;
+    } else if (anim === 'dash') {
+      torsoX = 0.55;
+      hipRX = -0.92;
+      kneeRX = 0.95;
+      hipLX = 0.78;
+      kneeLX = 0.22;
+      shRX = 0.5;
+      shLX = 0.65;
+    } else if (anim === 'kick') {
+      const ext =
+        attackProgress < 0.3
+          ? attackProgress / 0.3
+          : attackProgress < 0.75
+          ? 1
+          : 1 - (attackProgress - 0.75) / 0.25;
+      torsoX = -0.22 * ext;
+      hipRX =
+        attackVariant === 'kick_high'
+          ? -2.05 * ext
+          : attackVariant === 'kick_low'
+          ? -1.3 * ext
+          : -1.65 * ext;
+      kneeRX = attackVariant === 'kick_push' ? 1.1 * (1 - ext) : 0.18;
+      hipLX = 0.25;
+      kneeLX = 0.28;
+    } else if (anim === 'attack') {
+      const swing = attackProgress < 0.3 ? -attackProgress / 0.3 : (attackProgress - 0.3) / 0.7;
+      if (wpn === 'colossal_greatsword') {
+        // Two-handed slow heavy overhead wind-up -> crushing ground slam!
+        const slamP = attackProgress < 0.4 ? 0 : (attackProgress - 0.4) / 0.6;
+        torsoX = attackProgress < 0.4 ? -0.32 * (attackProgress / 0.4) : 0.56 * slamP;
+        shRX = attackProgress < 0.4 ? -0.6 - 2.35 * (attackProgress / 0.4) : -2.95 + 3.45 * slamP;
+        elRX = -0.25;
+        shLX = shRX + 0.14;
+        elLX = -0.32;
+      } else if (isHeavyMace) {
+        // Rested on shoulder -> forward leap smash into ground!
+        const hop = Math.sin(attackProgress * Math.PI);
+        pelvisY += hop * 0.26;
+        hipRX = -0.65;
+        kneeRX = 0.85;
+        torsoX = attackProgress < 0.38 ? -0.28 : 0.58;
+        shRX = attackProgress < 0.38 ? -2.95 : -2.95 + 3.4 * ((attackProgress - 0.38) / 0.62);
+        elRX = -0.28;
+        shLX = shRX + 0.2;
+        elLX = -0.4;
+      } else if (isDualWpn) {
+        // Fast 5-hit low dashing X-slash flurry with alternating limbs
+        pelvisY -= 0.12;
+        torsoX = 0.38;
+        const flurry = attackProgress * Math.PI * 5;
+        torsoY = Math.sin(flurry) * 0.46;
+        shRX = -1.25 + Math.sin(flurry) * 0.95;
+        elRX = -0.35;
+        shLX = -1.25 - Math.sin(flurry) * 0.95;
+        elLX = -0.35;
+      } else if (wpn === 'sudarshana_chakram') {
+        // Discus windup twist -> whip-arm throw release
+        torsoY = attackProgress < 0.3 ? -0.85 * (attackProgress / 0.3) : -0.85 + 1.65 * ((attackProgress - 0.3) / 0.7);
+        shRX = -1.52;
+        elRX = attackProgress < 0.3 ? -1.35 : -0.15;
+        shLX = -0.8;
+      } else if (wpn === 'vajra_trishul') {
+        // Low lunging forward piercing spear thrust
+        pelvisY -= 0.1;
+        hipRX = -0.78;
+        kneeRX = 1.05;
+        hipLX = 0.62;
+        torsoX = 0.46;
+        torsoY = 0.38;
+        const thrust = attackProgress < 0.28 ? -attackProgress / 0.28 : Math.min(1, (attackProgress - 0.28) / 0.35);
+        shRX = thrust < 0 ? 0.35 * -thrust : -1.58 * thrust;
+        elRX = thrust < 0 ? -1.65 : -0.08;
+        shLX = -1.35;
+        elLX = -0.45;
+      } else if (wpn === 'urumi_whip') {
+        // Full 360-degree whirlwind tornado spin!
+        torsoY = attackProgress * Math.PI * 2;
+        torsoX = 0.25;
+        shRX = -1.55;
+        elRX = -0.12;
+        shLX = -1.1;
+      } else if (wpn === 'grappling_chain') {
+        // Throw hook forward, then yank violently back!
+        const yank = attackProgress >= 0.55;
+        torsoX = yank ? -0.28 : 0.36;
+        shRX = yank ? -0.45 : -1.58;
+        elRX = yank ? -1.75 : -0.12;
+      } else if (wpn === 'cyber_railgun') {
+        const recoil = attackProgress >= 0.32 && attackProgress <= 0.7 ? Math.sin(((attackProgress - 0.32) / 0.38) * Math.PI) * 0.34 : 0;
+        torsoY = 0.42;
+        torsoX = -recoil * 0.55;
+        shRX = -1.48 - recoil;
+        elRX = -0.28;
+        shLX = -1.2 - recoil * 0.75;
+        elLX = -0.72;
+      } else if (wpn === 'gandiva_bow') {
+        const draw = attackProgress < 0.42 ? attackProgress / 0.42 : 1 - (attackProgress - 0.42) / 0.58;
+        torsoY = 0.54;
+        shLX = -1.45;
+        elLX = -0.28;
+        shRX = -1.12 - draw * 0.35;
+        elRX = -1.65 - draw * 0.35;
+      } else if (wpn === 'tower_shield') {
+        // Heavy shoulder-forward ramming shield bash
+        torsoX = 0.46;
+        torsoY = 0.16;
+        hipRX = -0.7;
+        kneeRX = 0.95;
+        shRX = -1.55;
+        shRZ = -0.18;
+        elRX = -0.92;
+      } else if (attackVariant === 'low_sweep') {
+        pelvisY = legLen * 1.4;
+        torsoX = 0.45;
+        shRX = -0.65 + 0.9 * swing;
+        elRX = -0.25;
+      } else if (attackVariant === 'up_antier') {
+        torsoX = -0.15;
+        shRX = 0.2 - 2.4 * swing;
+        elRX = -0.3;
+      } else if (isHeavyWpn) {
+        torsoX = 0.35;
+        shRX = -1.5 + swing;
+        elRX = -0.25;
+      } else {
+        torsoX = attackProgress < 0.3 ? -0.15 : 0.32;
+        shRX = attackProgress < 0.3 ? -2.35 : -2.35 + 2.35 * swing;
+        elRX = -0.35;
+      }
+    } else if (anim === 'special') {
+      torsoY = Math.sin(animTime * 12) * 0.4;
+      shRX = -1.9 + Math.sin(animTime * 14) * 0.3;
+      shLX = -1.7;
+    } else if (anim === 'block') {
+      torsoX = -0.05;
+      shRX = -1.35;
+      elRX = -1.45;
+      shLX = -1.15;
+      elLX = -1.45;
+    } else if (anim === 'hit') {
+      torsoX = -0.42;
+      headX = -0.25;
+      shRX = 0.35;
+      shLX = 0.5;
+    } else if (anim === 'victory') {
+      shRX = -2.6;
+      elRX = -0.25;
+      shLX = -0.45;
+    } else if (anim === 'defeat') {
+      pelvisY = legLen * 0.72;
+      torsoX = -0.95;
+      hipRX = -1.2;
+      kneeRX = 1.65;
+      hipLX = -0.4;
+      kneeLX = 1.5;
+    }
+
+    this.pelvis.position.y = pelvisY;
+    this.torsoPivot.rotation.set(torsoX, torsoY, 0);
+    this.headPivot.rotation.set(headX, -torsoY * 0.72, 0);
+
+    this.hipR.rotation.x = hipRX;
+    this.hipR.rotation.z = hipRZ;
+    this.kneeR.rotation.x = kneeRX;
+    this.hipL.rotation.x = hipLX;
+    this.hipL.rotation.z = hipLZ;
+    this.kneeL.rotation.x = kneeLX;
+
+    this.shoulderR.rotation.x = shRX;
+    this.shoulderR.rotation.z = shRZ;
+    this.elbowR.rotation.x = elRX;
+    this.shoulderL.rotation.x = shLX;
+    this.shoulderL.rotation.z = shLZ;
+    this.elbowL.rotation.x = elLX;
+
+    if (wpn === 'sudarshana_chakram') {
+      this.weaponMainMesh.rotation.z = animTime * 14;
+    } else {
+      this.weaponMainMesh.rotation.z = 0;
+    }
+
+    // Multi-segment physics-driven cloth cape / scarf flutter
+    const vxEst = (x - this.prevX) * facing;
+    const vyEst = y - this.prevY;
+    this.prevX = x;
+    this.prevY = y;
+
+    const windLift =
+      anim === 'dash' ? 0.65 : anim === 'run' ? 0.42 : anim === 'jump' ? 0.35 : Math.max(-0.2, Math.min(0.6, vxEst * 1.4 - vyEst * 0.8));
+    if (this.capeSegments.length > 0) {
+      this.capeGroup.rotation.x = 0.08 + windLift * 0.45;
+      for (let idx = 0; idx < this.capeSegments.length; idx++) {
+        const wave = Math.sin(animTime * (anim === 'run' || anim === 'dash' ? 13 : 5.5) - idx * 0.95);
+        this.capeSegments[idx].rotation.x = Math.max(0.02, windLift * 0.24 + wave * (0.1 + windLift * 0.14));
+        this.capeSegments[idx].rotation.z = Math.cos(animTime * 4.2 - idx * 0.8) * 0.05;
+      }
+    } else {
+      this.capeGroup.rotation.x = anim === 'dash' || anim === 'run' ? 0.55 : 0.1 + Math.sin(animTime * 5) * 0.08;
+    }
+
+    // Role-Unique Dynamic Updates (Chakra Halo, Arcane Runes, Mecha Jets, Asura Awaken Extra Arms)
+    if (this.maharathiHalo) {
+      this.maharathiHalo.rotation.z = animTime * (awakening ? 3.2 : 1.1);
+    }
+    if (this.arcaneRuneGroup) {
+      this.arcaneRuneGroup.rotation.y = animTime * (awakening ? 3.5 : 1.6);
+      this.arcaneRuneGroup.position.y = 0.56 + Math.sin(animTime * 3.0) * 0.08;
+    }
+    if (this.jetFlames.length > 0) {
+      const thrusterPower =
+        anim === 'jump' || anim === 'dash' || awakening
+          ? 1.55 + Math.sin(animTime * 32) * 0.35
+          : 0.65 + Math.sin(animTime * 20) * 0.15;
+      for (const flame of this.jetFlames) {
+        flame.scale.set(1, thrusterPower, 1);
+      }
+    }
+    if (this.asuraSpectralGroup) {
+      this.asuraSpectralGroup.visible = awakening;
+      if (awakening) {
+        for (const sa of this.asuraSpectralArms) {
+          const strikeBoost = anim === 'attack' ? Math.sin(attackProgress * Math.PI) * 1.15 : 0;
+          sa.shoulder.rotation.x = sa.basePitch - strikeBoost + Math.sin(animTime * 5 + sa.side) * 0.22;
+          sa.elbow.rotation.x = -0.85 - strikeBoost * 0.4;
+        }
+      }
+    }
+
+    this.awakenGroup.visible = awakening;
+    if (awakening) {
+      this.awakenGroup.rotation.z = animTime * 1.8;
+      this.awakenGroup.children[1].rotation.z = -animTime * 3.1;
+    }
+
+    if (hitFlash > 0.2) {
+      this.veinArmorMat.emissive.setHex(0xffffff);
+      this.veinArmorMat.emissiveIntensity = 1.9;
+      for (const mat of this.clothMats) {
+        mat.emissive.setHex(0xffffff);
+        mat.emissiveIntensity = 1.6;
+      }
+    } else {
+      this.veinArmorMat.emissive.copy(this.baseGlowColor);
+      this.veinArmorMat.emissiveIntensity = awakening ? 1.45 : 0.16;
+      for (const mat of this.clothMats) {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+    }
+
+    const showSlash =
+      anim === 'attack' &&
+      wpn !== 'cyber_railgun' &&
+      wpn !== 'gandiva_bow' &&
+      wpn !== 'grappling_chain' &&
+      attackProgress >= 0.2 &&
+      attackProgress <= 0.88;
+    this.slashArc.visible = showSlash;
+    if (showSlash) {
+      const p = (attackProgress - 0.2) / 0.68;
+      const slashMat = this.slashArc.material as THREE.MeshPhysicalMaterial;
+      slashMat.opacity = Math.sin(p * Math.PI) * 0.92;
+      if (wpn === 'urumi_whip') {
+        this.slashArc.rotation.set(Math.PI * 0.48, 0, p * Math.PI * 2);
+        this.slashArc.scale.set(1.45, 1.45, 1);
+      } else if (isDualWpn) {
+        const flip = Math.floor(attackProgress * 5) % 2 === 0 ? 0.65 : -0.65;
+        this.slashArc.rotation.set(flip, Math.PI * 0.5, -0.4 + p * 1.8);
+        this.slashArc.scale.set(0.75, 0.75, 1);
+      } else {
+        const rotZ =
+          attackVariant === 'low_sweep'
+            ? -0.9
+            : attackVariant === 'up_antier'
+            ? 0.9
+            : attackVariant === 'neutral_2'
+            ? 0.15
+            : -0.25;
+        const tiltX = attackVariant === 'neutral_2' || attackVariant === 'low_sweep' ? 1.15 : 0.25;
+        this.slashArc.rotation.set(tiltX, Math.PI * 0.5, rotZ + p * 1.45);
+        const scl = isHeavyWpn ? 1.35 : 0.9 + p * 0.35;
+        this.slashArc.scale.set(scl, scl, 1);
+      }
+    }
+
+    this.blockShield.visible = blocking || counterStance;
+    if (this.blockShield.visible) {
+      const hexHex = counterStance ? 0xffd166 : 0x00f0ff;
+      this.blockRingMat.color.setHex(hexHex);
+      this.blockRingMat.emissive.setHex(hexHex);
+      this.blockFillMat.color.setHex(hexHex);
+      this.blockShield.rotation.z = animTime * (counterStance ? 2.6 : 0.9);
+      const pulse = 1 + Math.sin(animTime * 9) * 0.04;
+      this.blockShield.scale.set(pulse, pulse, 1);
+    }
+  }
+}

@@ -1,0 +1,132 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ARENAS } from '../data/arenas';
+import { STARTER_PRESETS } from '../data/presets';
+import { ArenaScene3D } from '../game3d/ArenaScene3D';
+import { FighterModel3D } from '../game3d/FighterModel3D';
+import { FighterBuild } from '../types/game';
+
+interface Props {
+  leftFighter?: FighterBuild;
+  rightFighter?: FighterBuild;
+}
+
+export const MenuBackdropCanvas: React.FC<Props> = ({
+  leftFighter = STARTER_PRESETS[0],
+  rightFighter = STARTER_PRESETS[1],
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    let renderer: THREE.WebGLRenderer | null = null;
+    let composer: EffectComposer | null = null;
+    let envTexture: THREE.Texture | null = null;
+    let rafId = 0;
+
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(1280, 720, false);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.86;
+
+      const scene = new THREE.Scene();
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTexture;
+      scene.environmentIntensity = 0.52;
+      pmremGenerator.dispose();
+
+      const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 100);
+
+      const arena3d = new ArenaScene3D(scene, ARENAS.mythic_temple);
+
+      const p1 = new FighterModel3D(leftFighter);
+      const p2 = new FighterModel3D(rightFighter);
+      scene.add(p1.group, p2.group);
+
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      // Tight selective bloom so the title column stays dark & crisp
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.14, 0.2, 1.32));
+      composer.addPass(new OutputPass());
+
+      const start = performance.now();
+      let last = 0;
+      const draw = (now: number) => {
+        const t = (now - start) / 1000;
+        const dt = Math.min(0.05, Math.max(0.001, t - last));
+        last = t;
+
+        arena3d.update(t, dt, [], 0);
+
+        p1.updatePose({
+          x: 1.45,
+          y: 0,
+          facing: 1,
+          anim: 'idle',
+          animTime: t,
+          awakening: false,
+        });
+        p2.updatePose({
+          x: 5.4,
+          y: 0,
+          facing: -1,
+          anim: 'idle',
+          animTime: t + 0.9,
+          awakening: false,
+        });
+
+        // Frame both warriors on the right half so the left logo/menu column stays readable
+        camera.position.set(
+          -2.2 + Math.sin(t * 0.32) * 0.28,
+          2.25 + Math.cos(t * 0.42) * 0.08,
+          9.8
+        );
+        camera.lookAt(0.55, 1.55, 0);
+
+        composer?.render();
+        rafId = requestAnimationFrame(draw);
+      };
+      rafId = requestAnimationFrame(draw);
+
+      return () => {
+        cancelAnimationFrame(rafId);
+        envTexture?.dispose();
+        composer?.dispose();
+        renderer?.dispose();
+      };
+    } catch {
+      envTexture?.dispose();
+      composer?.dispose();
+      renderer?.dispose();
+    }
+  }, [leftFighter, rightFighter]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={1280}
+      height={720}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        zIndex: 0,
+        pointerEvents: 'none',
+      }}
+    />
+  );
+};
