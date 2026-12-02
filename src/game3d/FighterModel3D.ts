@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ELEMENTS } from '../data/elements';
 import { ROLES } from '../data/roles';
-import { AttackVariant, FighterAnimState, FighterBuild, WeaponId } from '../types/game';
+import { AttackVariant, AuraStyle, FighterAnimState, FighterBuild, WeaponId } from '../types/game';
 import {
   ArmorVeinPattern,
   createArmorClothTexture,
@@ -15,6 +15,16 @@ import {
   FaceMaskStyle,
 } from './CharacterTextures';
 import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARMOR, GOLD_FILIGREE } from './ReferenceArmor';
+
+// Emissive color for each selectable Aura pattern (shown as an orbiting halo around the fighter)
+const AURA_COLOR: Record<AuraStyle, string> = {
+  cyber_circuit: '#00f0ff',
+  chakra_mandala: '#ffd166',
+  ember_flare: '#ff6b00',
+  lightning_halo: '#4cc9f0',
+  void_rift: '#c77dff',
+  frost_mist: '#06d6a0',
+};
 
 export interface FighterPose3D {
   x: number;
@@ -666,6 +676,10 @@ export class FighterModel3D {
   private blockFillMat: THREE.MeshBasicMaterial;
   private slashArc: THREE.Mesh;
   private contactShadow: THREE.Mesh;
+  // Orbiting emissive halo that makes the selected Aura pattern visible in the Forge preview & battle
+  private auraGroup: THREE.Group;
+  private auraMats: THREE.MeshBasicMaterial[] = [];
+  private auraBaseY = 0;
 
   private veinArmorMat!: THREE.MeshPhysicalMaterial;
   private clothMats: THREE.MeshPhysicalMaterial[] = [];
@@ -866,6 +880,11 @@ export class FighterModel3D {
     this.contactShadow.rotation.x = -Math.PI * 0.5;
     this.contactShadow.position.y = 0.015;
     this.group.add(this.contactShadow);
+
+    // Orbiting emissive aura halo — makes the selected Aura pattern visible
+    this.auraGroup = this.buildAura(build, elem.color);
+    this.auraBaseY = -0.42;
+    this.group.add(this.auraGroup);
 
     const hScale = role.height / 92;
     const legLen = (isDuelistArchetype ? 0.82 : isHeavyArchetype ? 0.74 : 0.76) * hScale;
@@ -1820,6 +1839,159 @@ export class FighterModel3D {
     this.torsoPivot.add(this.slashArc);
   }
 
+  /**
+   * Builds the orbiting emissive halo for the currently selected Aura pattern.
+   * Each pattern has a distinct shape language so the choice is readable at a glance.
+   */
+  private buildAura(build: FighterBuild, glowColor: string): THREE.Group {
+    const g = new THREE.Group();
+    const color = new THREE.Color(AURA_COLOR[build.aura] ?? glowColor);
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.38,
+      side: THREE.DoubleSide,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+    });
+    this.auraMats = [outerMat, innerMat, coreMat];
+
+    const outer = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.025, 8, 40), outerMat);
+    outer.rotation.x = -Math.PI * 0.5;
+    outer.position.y = this.auraBaseY + 0.02;
+    g.add(outer);
+
+    const inner = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.015, 6, 24), innerMat);
+    inner.rotation.x = -Math.PI * 0.5;
+    inner.position.y = this.auraBaseY + 0.0;
+    g.add(inner);
+
+    const core = new THREE.Mesh(new THREE.CircleGeometry(0.52, 14), coreMat);
+    core.rotation.x = -Math.PI * 0.5;
+    core.position.y = this.auraBaseY - 0.02;
+    g.add(core);
+
+    switch (build.aura) {
+      case 'chakra_mandala': {
+        // Four glowing mandala petals orbiting the halo
+        const petalMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.5,
+          side: THREE.DoubleSide,
+        });
+        this.auraMats.push(petalMat);
+        const petalShape = new THREE.Shape();
+        petalShape.moveTo(0, 0);
+        petalShape.lineTo(0.17, 0.6);
+        petalShape.lineTo(0, 1.05);
+        petalShape.lineTo(-0.17, 0.6);
+        petalShape.closePath();
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          const petal = new THREE.Mesh(
+            new THREE.ExtrudeGeometry(petalShape, { depth: 0.018, bevelEnabled: false }),
+            petalMat
+          );
+          petal.position.set(Math.cos(a) * 0.66, this.auraBaseY, Math.sin(a) * 0.66);
+          petal.rotation.z = a;
+          g.add(petal);
+        }
+        break;
+      }
+      case 'lightning_halo': {
+        // Jagged lightning spikes around the halo
+        const spikeMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.62,
+        });
+        this.auraMats.push(spikeMat);
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.5, 4), spikeMat);
+          spike.position.set(Math.cos(a) * 0.66, this.auraBaseY + 0.28, Math.sin(a) * 0.66);
+          spike.rotation.x = -Math.PI * 0.5;
+          g.add(spike);
+        }
+        break;
+      }
+      case 'ember_flare': {
+        // Floating ember coals around the halo
+        const flareMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.55,
+        });
+        this.auraMats.push(flareMat);
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const flare = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.022, 6, 12), flareMat);
+          flare.position.set(Math.cos(a) * 0.76, this.auraBaseY + Math.sin(i * 1.7) * 0.22, Math.sin(a) * 0.76);
+          g.add(flare);
+        }
+        break;
+      }
+      case 'void_rift': {
+        // Dark counter-rotating outer rift with a colored rim
+        const riftMat = new THREE.MeshBasicMaterial({
+          color: 0x14081c,
+          transparent: true,
+          opacity: 0.6,
+          side: THREE.DoubleSide,
+        });
+        const rimMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.5,
+          side: THREE.DoubleSide,
+        });
+        this.auraMats.push(riftMat, rimMat);
+        const rift = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.03, 6, 24), riftMat);
+        rift.rotation.x = -Math.PI * 0.5;
+        rift.position.y = this.auraBaseY + 0.04;
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.012, 6, 16), rimMat);
+        rim.rotation.x = -Math.PI * 0.5;
+        rim.position.y = this.auraBaseY + 0.04;
+        g.add(rift, rim);
+        break;
+      }
+      case 'frost_mist': {
+        // Pale icy rings, slower
+        const mistMat = new THREE.MeshBasicMaterial({
+          color: '#bfe3ff',
+          transparent: true,
+          opacity: 0.4,
+          side: THREE.DoubleSide,
+        });
+        this.auraMats.push(mistMat);
+        for (let i = 0; i < 3; i++) {
+          const mist = new THREE.Mesh(new THREE.TorusGeometry(0.9 + i * 0.26, 0.018, 6, 20), mistMat);
+          mist.rotation.x = -Math.PI * 0.5;
+          mist.position.y = this.auraBaseY - i * 0.035;
+          g.add(mist);
+        }
+        break;
+      }
+      // cyber_circuit: base circuit rings only
+      default:
+        break;
+    }
+
+    return g;
+  }
+
   public updatePose(pose: FighterPose3D): void {
     const role = ROLES[this.build.role];
     const legLen = 0.76 * (role.height / 92);
@@ -2211,6 +2383,21 @@ export class FighterModel3D {
     if (awakening) {
       this.awakenGroup.rotation.z = animTime * 1.8;
       this.awakenGroup.children[1].rotation.z = -animTime * 3.1;
+    }
+
+    // Aura halo: orbit + pulse around the fighter's lower legs; brighter when awakening
+    if (this.auraGroup) {
+      const speed =
+        this.build.aura === 'void_rift' ? -1.7 : this.build.aura === 'frost_mist' ? 0.85 : this.build.aura === 'chakra_mandala' ? 2.2 : 1.5;
+      this.auraGroup.rotation.z = animTime * speed;
+      const bob = Math.sin(animTime * (this.build.aura === 'frost_mist' ? 1.8 : 2.6)) * 0.06;
+      this.auraGroup.position.y = this.auraBaseY + bob;
+      const pulse = 1 + Math.sin(animTime * (this.build.aura === 'frost_mist' ? 2.2 : 3.1)) * (awakening ? 0.4 : 0.16);
+      this.auraGroup.scale.setScalar(pulse);
+      const opacity = awakening ? 0.9 : 0.5;
+      for (const mat of this.auraMats) {
+        mat.opacity = opacity;
+      }
     }
 
     if (hitFlash > 0.2) {

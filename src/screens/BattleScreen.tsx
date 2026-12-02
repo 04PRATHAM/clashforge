@@ -68,6 +68,9 @@ export const BattleScreen: React.FC<Props> = ({
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [portrait, setPortrait] = useState(window.innerHeight > window.innerWidth);
+  // Mobile landscape phones are often < 500px high -> compact HUD & smaller touch buttons.
+  const isCompact = viewport.h < 500;
+  const compactBtnStyle: React.CSSProperties = { width: 42, height: 42, opacity: 0.35, fontSize: 0.62 };
 
   useEffect(() => {
     const updateViewport = () => {
@@ -205,6 +208,10 @@ export const BattleScreen: React.FC<Props> = ({
           margin: '0 auto',
           zIndex: 20,
           pointerEvents: 'none',
+          // Compact mobile HUD: shrink slightly, anchored to the top so it never
+          // pushes the 3D arena up or off-screen on short (<500px) viewports.
+          transform: isCompact ? 'scale(0.9)' : 'scale(1)',
+          transformOrigin: 'top',
         }}
       >
         <div
@@ -524,11 +531,11 @@ export const BattleScreen: React.FC<Props> = ({
                 pointerEvents: 'auto',
               }}
             >
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button className="cf-touch-btn" {...bindTouch('left')}>◀</button>
-                <button className="cf-touch-btn" {...bindTouch('right')}>▶</button>
-              </div>
-              <button className="cf-touch-btn" {...bindTouch('jump')}>JUMP</button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button className="cf-touch-btn" style={isCompact ? compactBtnStyle : undefined} {...bindTouch('left')}>◀</button>
+              <button className="cf-touch-btn" style={isCompact ? compactBtnStyle : undefined} {...bindTouch('right')}>▶</button>
+            </div>
+            <button className="cf-touch-btn" style={isCompact ? compactBtnStyle : undefined} {...bindTouch('jump')}>JUMP</button>
             </div>
 
             {/* Bottom-Right: ergonomic action arc */}
@@ -547,14 +554,22 @@ export const BattleScreen: React.FC<Props> = ({
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   className="cf-touch-btn"
-                  style={{ borderColor: '#ff1e56', minWidth: 46 }}
+                  style={
+                    isCompact
+                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#ff1e56' }
+                      : { borderColor: '#ff1e56', minWidth: 46 }
+                  }
                   {...bindTouch('attack')}
                 >
                   ATK
                 </button>
                 <button
                   className="cf-touch-btn"
-                  style={{ borderColor: '#ffd166', minWidth: 46 }}
+                  style={
+                    isCompact
+                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#ffd166' }
+                      : { borderColor: '#ffd166', minWidth: 46 }
+                  }
                   {...bindTouch('heavy')}
                 >
                   BRK
@@ -563,21 +578,33 @@ export const BattleScreen: React.FC<Props> = ({
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   className="cf-touch-btn"
-                  style={{ borderColor: '#00f0ff', minWidth: 44 }}
+                  style={
+                    isCompact
+                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#00f0ff' }
+                      : { borderColor: '#00f0ff', minWidth: 44 }
+                  }
                   {...bindTouch('sp1')}
                 >
                   M1
                 </button>
                 <button
                   className="cf-touch-btn"
-                  style={{ borderColor: '#00f0ff', minWidth: 44 }}
+                  style={
+                    isCompact
+                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#00f0ff' }
+                      : { borderColor: '#00f0ff', minWidth: 44 }
+                  }
                   {...bindTouch('sp2')}
                 >
                   M2
                 </button>
                 <button
                   className="cf-touch-btn"
-                  style={{ borderColor: '#00f0ff', minWidth: 44 }}
+                  style={
+                    isCompact
+                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#00f0ff' }
+                      : { borderColor: '#00f0ff', minWidth: 44 }
+                  }
                   {...bindTouch('sp3')}
                 >
                   M3
@@ -585,11 +612,20 @@ export const BattleScreen: React.FC<Props> = ({
               </div>
               <button
                 className={`cf-touch-btn ${hud.p1Ult >= 100 ? 'cf-btn-gold' : 'cf-btn-ghost'}`}
-                style={{
-                  borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
-                  background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.5)',
-                  minWidth: 52,
-                }}
+                style={
+                  isCompact
+                    ? {
+                        ...compactBtnStyle,
+                        minWidth: 'auto' as const,
+                        borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
+                        background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.5)',
+                      }
+                    : {
+                        borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
+                        background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.5)',
+                        minWidth: 52,
+                      }
+                }
                 {...bindTouch('awakening')}
               >
                 ULT
