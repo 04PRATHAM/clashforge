@@ -679,6 +679,7 @@ export class FighterModel3D {
   private weaponMountR: THREE.Group;
   private weaponMountL: THREE.Group;
   private weaponMainMesh: THREE.Group;
+  private weaponOffMesh: THREE.Group | null = null; // second mesh for dual-wield (left hand)
   private chakramFinger!: THREE.Group; // raised-index-finger mount for Sudarshana Chakram
   private capeGroup: THREE.Group;
   private capeSegments: THREE.Group[] = [];
@@ -701,6 +702,12 @@ export class FighterModel3D {
   private rimGlowMats: THREE.MeshBasicMaterial[] = [];
   private afterimageGroup!: THREE.Group;
   private afterimageMats: THREE.MeshBasicMaterial[] = [];
+  // Slash ribbon trails (3D additive fading ribbons synced to active strike frames)
+  private slashRibbons: Array<{ mesh: THREE.Mesh; life: number; maxLife: number }> = [];
+  // Impact sparks (fading additive particles spawned at weapon tip on Active Strike frame)
+  private impactSparks: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; vx: number; vy: number; vz: number }> = [];
+  private ribbonSpawnTimer = 0;
+  private curAttackPhase: 'none' | 'windup' | 'active' | 'recovery' = 'none';
 
   private veinArmorMat!: THREE.MeshPhysicalMaterial;
   private clothMats: THREE.MeshPhysicalMaterial[] = [];
@@ -1650,6 +1657,7 @@ export class FighterModel3D {
       offWeapon.rotation.x = Math.PI * 0.5;
       offWeapon.scale.setScalar(wpnScale);
       this.weaponMountL.add(offWeapon);
+      this.weaponOffMesh = offWeapon;
     }
 
     // 5. Muscular Legs + Obsidian Knee Trim + Layered Armored Shin Greaves + Martial Boots!
@@ -1955,6 +1963,120 @@ export class FighterModel3D {
     this.group.add(this.afterimageGroup);
   }
 
+  /** Spawn a procedural additive slash ribbon at the weapon tip using TubeGeometry, fading out quickly. */
+  private spawnSlashRibbon(swing: number, facing: 1 | -1): void {
+    if (!this.weaponMainMesh) return;
+    const worldPos = new THREE.Vector3();
+    this.weaponMainMesh.getWorldPosition(worldPos);
+    const localPos = this.group.worldToLocal(worldPos.clone());
+    const length = 0.7 + swing * 0.9;
+    const points = [
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(Math.sin(swing * Math.PI) * 0.35 * facing, -length, 0),
+    ];
+    const ribbon = new THREE.Mesh(
+      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 8, 0.025, 6, false),
+      new THREE.MeshBasicMaterial({
+        color: this.build.colors.glow,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    );
+    ribbon.position.copy(localPos);
+    ribbon.rotation.z = (swing * Math.PI * 0.4) * facing;
+    ribbon.lookAt(new THREE.Vector3(0, -1, 0));
+    this.group.add(ribbon);
+    this.slashRibbons.push({ mesh: ribbon, life: 0, maxLife: 0.22 });
+  }
+
+  /** Spawn a burst of additive impact sparks at the weapon tip on the Active Strike frame. */
+  private spawnImpactSparks(count: number, color: string): void {
+    if (!this.weaponMainMesh) return;
+    const worldPos = new THREE.Vector3();
+    this.weaponMainMesh.getWorldPosition(worldPos);
+    const localPos = this.group.worldToLocal(worldPos.clone());
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 0.15 + Math.random() * 0.25;
+      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.035, 1), sparkMat);
+      mesh.position.copy(localPos);
+      this.group.add(mesh);
+      this.impactSparks.push({
+        mesh,
+        life: 0,
+        maxLife: 0.28 + Math.random() * 0.18,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 0.12,
+        vz: (Math.random() - 0.5) * 0.1,
+      });
+    }
+  }
+
+  /** Update slash ribbons / impact sparks each frame. Call from BattleRenderer render loop. */
+  public syncVFX(dt: number): void {
+    this.ribbonSpawnTimer += dt;
+    for (let i = this.slashRibbons.length - 1; i >= 0; i--) {
+      const r = this.slashRibbons[i];
+      r.life += dt;
+      const t = r.life / r.maxLife;
+      r.mesh.scale.set(1, 1 - t, 1);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t);
+      if (r.life >= r.maxLife) {
+        this.group.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        (r.mesh.material as THREE.Material).dispose();
+        this.slashRibbons.splice(i, 1);
+      }
+    }
+    for (let i = this.impactSparks.length - 1; i >= 0; i--) {
+      const s = this.impactSparks[i];
+      s.life += dt;
+      const t = s.life / s.maxLife;
+      s.mesh.position.x += s.vx;
+      s.mesh.position.y += s.vy;
+      s.mesh.position.z += s.vz;
+      s.vy += 0.25 * dt; // gravity
+      (s.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - t;
+      s.mesh.scale.setScalar(1 - t * 0.7);
+      if (s.life >= s.maxLife) {
+        this.group.remove(s.mesh);
+        s.mesh.geometry.dispose();
+        (s.mesh.material as THREE.Material).dispose();
+        this.impactSparks.splice(i, 1);
+      }
+    }
+  }
+
+  /** Weapon-specific impact spark color/count for the Active Strike frame. */
+  private weaponSparkColor(): { color: string; count: number } | null {
+    const wpn = this.build.weapon;
+    const sparkMap: Record<string, { color: string; count: number }> = {
+      colossal_greatsword: { color: '#00f0ff', count: 18 },
+      twin_daggers: { color: '#ff00ff', count: 10 },
+      bagh_nakh: { color: '#ff9e00', count: 12 },
+      sudarshana_chakram: { color: '#ffd166', count: 14 },
+      colossal_gada: { color: '#ffd166', count: 22 },
+      rocket_hammer: { color: '#00f0ff', count: 20 },
+      vajra_trishul: { color: '#00f0ff', count: 16 },
+      urumi_whip: { color: '#ff00ff', count: 14 },
+      grappling_chain: { color: '#00f0ff', count: 10 },
+      cyber_railgun: { color: '#ff00ff', count: 12 },
+      gandiva_bow: { color: '#ffd166', count: 10 },
+      tower_shield: { color: '#00f0ff', count: 14 },
+    };
+    return sparkMap[wpn] ?? null;
+  }
+
   public updatePose(pose: FighterPose3D): void {
     const role = ROLES[this.build.role];
     const legLen = 0.76 * (role.height / 92);
@@ -1972,6 +2094,10 @@ export class FighterModel3D {
       blocking = false,
       counterStance = false,
     } = pose;
+
+    // Track current attack phase for slash-ribbon VFX sync
+    const phaseChanged = this.curAttackPhase !== attackPhase;
+    this.curAttackPhase = attackPhase;
 
     // Fighters render slightly in front of platforms/background (z = 0.4) so
     // platform edges never slice through the chest or head when standing on them.
@@ -2142,109 +2268,550 @@ export class FighterModel3D {
       hipLX = 0.25;
       kneeLX = 0.28;
     } else if (anim === 'attack') {
-      const swing = attackProgress < 0.3 ? -attackProgress / 0.3 : (attackProgress - 0.3) / 0.7;
+      // ========================================================================
+      // Phase progress: 0 = start of wind-up, 1 = end of active / recovery
+      // attackPhase comes from the combat engine (windup / active / recovery).
+      // ========================================================================
+      let phaseProg = 0;
+      let phase = 'none';
+      if (attackPhase === 'windup') {
+        phase = 'windup';
+        phaseProg = Math.max(0, Math.min(1, attackProgress / 0.25));
+      } else if (attackPhase === 'active') {
+        phase = 'active';
+        phaseProg = Math.max(0, Math.min(1, (attackProgress - 0.3) / 0.7));
+      } else if (attackPhase === 'recovery') {
+        phase = 'recovery';
+        phaseProg = 1;
+      }
+      const p = phaseProg;             // 0..1 within current phase
+      const isW = phase === 'windup';  // winding up
+      const isA = phase === 'active';  // striking
+      const swing = Math.sin(p * Math.PI);   // 0 -> 1 -> 0 across a phase
+      const easeOut = 1 - (1 - p) * (1 - p); // fast finish
+
+      // Slash ribbons + impact sparks: spawn on active entry + periodically during active strikes
+      if (isA && phaseChanged) {
+        this.spawnSlashRibbon(swing, facing);
+        // Weapon-specific impact sparks at the Active Strike frame
+        const wpnSpark = this.weaponSparkColor();
+        if (wpnSpark) {
+          this.spawnImpactSparks(wpnSpark.count, wpnSpark.color);
+        }
+      } else if (isA && Math.floor(animTime * 30) % 4 === 0) {
+        this.spawnSlashRibbon(swing, facing);
+      }
+
+      // Per-weapon weapon-mesh animation (applied after the switch)
+      let wSpinY = 0;
+      let wBopY = 0;
+      let wScale = 1;
+      let wRotX = 0;
+      let wRotZ = 0;
+
+      // -----------------------------------------------------------------------
+      // 1. COLOSSAL GREATSWORD — heavy two-handed cleave
+      // -----------------------------------------------------------------------
       if (wpn === 'colossal_greatsword') {
-        // Two-handed slow heavy overhead wind-up -> crushing ground slam!
-        const slamP = attackProgress < 0.4 ? 0 : (attackProgress - 0.4) / 0.6;
-        torsoX = attackProgress < 0.4 ? -0.32 * (attackProgress / 0.4) : 0.56 * slamP;
-        shRX = attackProgress < 0.4 ? -0.6 - 2.35 * (attackProgress / 0.4) : -2.95 + 3.45 * slamP;
-        elRX = -0.25;
-        shLX = shRX + 0.14;
-        elLX = -0.32;
-      } else if (isHeavyMace) {
-        // Rested on shoulder -> forward leap smash into ground!
-        const hop = Math.sin(attackProgress * Math.PI);
-        pelvisY += hop * 0.26;
-        hipRX = -0.65;
-        kneeRX = 0.85;
-        torsoX = attackProgress < 0.38 ? -0.28 : 0.58;
-        shRX = attackProgress < 0.38 ? -2.95 : -2.95 + 3.4 * ((attackProgress - 0.38) / 0.62);
-        elRX = -0.28;
-        shLX = shRX + 0.2;
-        elLX = -0.4;
-      } else if (isDualWpn) {
-        // Fast 5-hit low dashing X-slash flurry with alternating limbs
-        pelvisY -= 0.12;
-        torsoX = 0.38;
-        const flurry = attackProgress * Math.PI * 5;
-        torsoY = Math.sin(flurry) * 0.46;
-        shRX = -1.25 + Math.sin(flurry) * 0.95;
-        elRX = -0.35;
-        shLX = -1.25 - Math.sin(flurry) * 0.95;
-        elLX = -0.35;
-      } else if (wpn === 'sudarshana_chakram') {
-        // Discus windup twist -> whip-arm throw release
-        torsoY = attackProgress < 0.3 ? -0.85 * (attackProgress / 0.3) : -0.85 + 1.65 * ((attackProgress - 0.3) / 0.7);
-        shRX = -1.52;
-        elRX = attackProgress < 0.3 ? -1.35 : -0.15;
-        shLX = -0.8;
-      } else if (wpn === 'vajra_trishul') {
-        // Low lunging forward piercing spear thrust
-        pelvisY -= 0.1;
-        hipRX = -0.78;
-        kneeRX = 1.05;
-        hipLX = 0.62;
-        torsoX = 0.46;
-        torsoY = 0.38;
-        const thrust = attackProgress < 0.28 ? -attackProgress / 0.28 : Math.min(1, (attackProgress - 0.28) / 0.35);
-        shRX = thrust < 0 ? 0.35 * -thrust : -1.58 * thrust;
-        elRX = thrust < 0 ? -1.65 : -0.08;
-        shLX = -1.35;
-        elLX = -0.45;
-      } else if (wpn === 'urumi_whip') {
-        // Full 360-degree whirlwind tornado spin!
-        torsoY = attackProgress * Math.PI * 2;
-        torsoX = 0.25;
-        shRX = -1.55;
-        elRX = -0.12;
-        shLX = -1.1;
-      } else if (wpn === 'grappling_chain') {
-        // Throw hook forward, then yank violently back!
-        const yank = attackProgress >= 0.55;
-        torsoX = yank ? -0.28 : 0.36;
-        shRX = yank ? -0.45 : -1.58;
-        elRX = yank ? -1.75 : -0.12;
-      } else if (wpn === 'cyber_railgun') {
-        const recoil = attackProgress >= 0.32 && attackProgress <= 0.7 ? Math.sin(((attackProgress - 0.32) / 0.38) * Math.PI) * 0.34 : 0;
+        if (isW) {
+          torsoX = -0.44 * p;                 // spine arches backward ~25°
+          headX = 0.30 * p;                   // head tilts back
+          kneeRX = 1.02 + 0.35 * p;           // knees bend deeper
+          kneeLX = 0.68 + 0.35 * p;
+          hipRX = -0.68 - 0.15 * p;
+          hipLX = 0.66 + 0.15 * p;
+          shRX = -0.55 - 2.6 * p;             // both arms lift sword overhead behind neck
+          elRX = -0.20 - 0.4 * p;
+          shLX = shRX + 0.14;
+          elLX = -0.30 - 0.4 * p;
+          wRotZ = -1.4 * p;                   // blade tilts back behind neck
+          wBopY = p * 0.15;                   // lift slightly
+        } else if (isA) {
+          torsoX = 0.62 * p;                  // torso snaps forward ~35° into slam
+          headX = -0.25 * p;                  // head snaps forward with torso
+          shRX = -2.95 + 3.6 * p;             // crushing vertical downward slam
+          elRX = -0.20;
+          shLX = shRX + 0.14;
+          elLX = -0.30;
+          wRotZ = -1.4 + 3.0 * p;             // blade comes down vertical
+          wBopY = -0.65 * easeOut;            // blade embeds into floor
+          kneeRX = 1.02 + 0.2 * p;
+          kneeLX = 0.68 + 0.2 * p;
+        } else {
+          const r = 1 - p;                    // heavy two-handed heave back to guard
+          torsoX = 0.35 * r;
+          headX = -0.25 * r;
+          kneeRX = 1.22 * r;
+          kneeLX = 0.88 * r;
+          shRX = -1.35 * r;
+          elRX = -0.25;
+          shLX = shRX + 0.14;
+          elLX = -0.30;
+          wRotZ = -1.4 * r;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 2. TWIN DAGGERS — 5-hit hyper-blitz flurry
+      // -----------------------------------------------------------------------
+      else if (wpn === 'twin_daggers') {
+        const flurry = p * Math.PI * 5;       // 5 rapid micro-strikes across the phase
+        const hitPhase = Math.floor(p * 5) % 5; // 0..4 distinct hit micro-phases
+        pelvisY -= 0.14 * (1 - p * 0.5);      // low forward-leaning cyber-assassin crouch
+        kneeRX = 1.16 + 0.15 * Math.sin(flurry);
+        kneeLX = 0.76 + 0.15 * Math.sin(flurry);
+        torsoX = 0.38 + 0.12 * Math.sin(flurry); // torso pitched forward ~20°
+        headX = -0.15 * Math.sin(flurry);     // head weaves with strikes
+        if (isW) {
+          shRX = -0.85 + Math.sin(flurry) * 1.0;
+          elRX = -0.35 + Math.cos(flurry) * 0.4;
+          shLX = -1.30 - Math.sin(flurry) * 1.0;
+          elLX = -0.35 - Math.cos(flurry) * 0.4;
+        } else if (isA) {
+          // 5 distinct alternating strikes with independent left/right arm animation
+          if (hitPhase === 0) {               // Hit 1: Left upward diagonal slash
+            shRX = -0.5 + Math.sin(flurry) * 1.2;
+            elRX = -0.3 + Math.cos(flurry) * 0.6;
+            shLX = -1.4 - Math.sin(flurry) * 0.8;
+            elLX = -0.3 - Math.cos(flurry) * 0.5;
+          } else if (hitPhase === 1) {        // Hit 2: Right horizontal reverse-grip hook
+            shRX = -1.1 + Math.cos(flurry) * 0.9;
+            elRX = -0.2 + Math.sin(flurry) * 0.7;
+            shLX = -0.9 - Math.cos(flurry) * 0.9;
+            elLX = -0.2 - Math.sin(flurry) * 0.7;
+          } else if (hitPhase === 2) {        // Hit 3: Spinning mid-step double backhand slash
+            shRX = -0.4 + Math.sin(flurry * 2) * 1.4;
+            elRX = -0.1 + Math.cos(flurry * 2) * 0.8;
+            shLX = -1.5 - Math.sin(flurry * 2) * 1.4;
+            elLX = -0.1 - Math.cos(flurry * 2) * 0.8;
+            torsoY = flurry * 0.5;
+          } else if (hitPhase === 3) {        // Hit 4: Left thrusting stab with torso twist
+            shRX = -0.3 + Math.sin(flurry) * 1.6;
+            elRX = -0.4 + Math.cos(flurry) * 0.5;
+            shLX = -1.6 - Math.sin(flurry) * 0.6;
+            elLX = -0.4 - Math.cos(flurry) * 0.5;
+            headX = 0.2 * Math.sin(flurry);
+          } else {                            // Hit 5: Twin scissor X-slash crossing both blades
+            shRX = -0.7 + Math.cos(flurry) * 1.5;
+            elRX = -0.2 + Math.sin(flurry) * 0.8;
+            shLX = -1.1 - Math.cos(flurry) * 1.5;
+            elLX = -0.2 - Math.sin(flurry) * 0.8;
+            torsoY = Math.sin(flurry) * 0.6;
+          }
+          wSpinY = flurry * 3;                // daggers blur in hand
+        } else {
+          // Recovery: quick acrobatic back-step into low crouch
+          const r = 1 - p;
+          torsoX = 0.38 * r;
+          headX = 0;
+          torsoY = 0;
+          kneeRX = 1.16 * r;
+          kneeLX = 0.76 * r;
+          shRX = -0.85 * r;
+          shLX = -1.30 * r;
+          elRX = -0.35;
+          elLX = -0.35;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 3. BAGH NAKH — feral 5-hit leaping predator flurry
+      // -----------------------------------------------------------------------
+      else if (wpn === 'bagh_nakh') {
+        const leap = isA ? Math.sin(p * Math.PI) : 0; // airborne pounce arc
+        const hitPhase = isA ? Math.floor(p * 5) % 5 : 0;
+        if (isW) {
+          pelvisY = legLen * 1.32 - 0.14 * p; // drop hips low into coiled crouch
+          kneeRX = 1.16 + 0.25 * p;           // right knee low
+          kneeLX = 0.72 + 0.25 * p;
+          torsoX = 0.28 * p;
+          headX = 0.12 * p;                   // beast-like focus forward
+          shRX = -0.8 - p * 0.6;              // clawed hands held wide
+          elRX = -0.4 - p * 0.2;
+          shLX = -1.35 - p * 0.6;
+          elLX = -0.4 - p * 0.2;
+        } else if (isA) {
+          pelvisY = legLen * 1.32 - 0.10 + leap * 0.6; // launch into low airborne pounce
+          torsoX = 0.28 + swing * 0.5;
+          headX = -0.15 * swing;
+          // 5 feral claw strikes with independent left/right arm animation
+          if (hitPhase === 0 || hitPhase === 1) { // Hit 1 & 2: Left-right downward tiger claw rakes
+            shRX = -1.0 + swing * 1.4;
+            elRX = -0.4 + swing * 0.7;
+            shLX = -1.5 - swing * 1.4;
+            elLX = -0.4 - swing * 0.7;
+          } else if (hitPhase === 2) {          // Hit 3: Mid-air corkscrew spin slash
+            shRX = -0.6 + Math.sin(swing * Math.PI * 4) * 1.6;
+            elRX = -0.2 + Math.cos(swing * Math.PI * 4) * 0.9;
+            shLX = -1.4 - Math.sin(swing * Math.PI * 4) * 1.6;
+            elLX = -0.2 - Math.cos(swing * Math.PI * 4) * 0.9;
+            torsoY = swing * Math.PI * 2;       // corkscrew spin
+          } else {                              // Hit 4 & 5: Double-handed overhead predatory slam
+            shRX = -0.4 + swing * 2.0;
+            elRX = -0.3 + swing * 0.8;
+            shLX = -1.2 + swing * 2.0;
+            elLX = -0.3 + swing * 0.8;
+            torsoY = Math.sin(swing * Math.PI) * 0.4;
+          }
+          wSpinY = swing * 4;                   // claw blur
+        } else {
+          const r = 1 - p;                      // land softly on toes in crouched hunter stance
+          pelvisY = legLen * 1.32 - 0.10 * r;
+          torsoX = 0.28 * r;
+          headX = 0;
+          torsoY = 0;
+          kneeRX = 1.16 * r;
+          kneeLX = 0.72 * r;
+          shRX = -0.8 * r;
+          shLX = -1.32 * r;
+          elRX = -0.4;
+          elLX = -0.4;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 4. SUDARSHANA CHAKRAM — orbital finger spin & homing boomerang
+      // -----------------------------------------------------------------------
+      else if (wpn === 'sudarshana_chakram') {
+        if (isW) {
+          torsoX = -0.22 * p;                 // pull right arm back across chest
+          headX = -0.1 * p;                   // head tracks the disc
+          shRX = -1.15 - p * 1.0;             // right arm winds back across chest
+          elRX = -0.65 - p * 0.4;
+          shLX = -1.32;
+          elLX = -1.6;
+          wSpinY = p * 14;                    // chakram revs to hyper-speed
+          wScale = 1 + p * 0.35;              // expands 1.3x
+        } else if (isA) {
+          torsoX = 0.38 * p;                  // whip arm forward to hurl
+          headX = 0.15 * p;
+          shRX = -1.8 + p * 1.8;              // hurl throw release
+          elRX = -0.65;
+          shLX = -1.32;
+          elLX = -1.6;
+          wSpinY = p * 20 + 4;                // hyper-speed spin in flight
+          wScale = 1.3 - p * 0.3;             // disc leaves hand, contracts in flight
+        } else {
+          const r = 1 - p;                    // catch back at raised index fingertip
+          torsoX = 0.38 * r;
+          headX = 0.15 * r;
+          shRX = -1.15 * r;
+          elRX = -0.65;
+          shLX = -1.32 * r;
+          elLX = -1.6 * r;
+          wSpinY = 8 * r;
+          wScale = 1 + 0.3 * r;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 5. COLOSSAL GADA — shoulder-rested seismic earth-shatter
+      // -----------------------------------------------------------------------
+      else if (wpn === 'colossal_gada') {
+        if (isW) {
+          torsoX = -0.22 * p;
+          headX = 0.1 * p;                    // proud chin up
+          kneeRX = 1.02 + 0.15 * p;           // slight hop coil
+          kneeLX = 0.68 + 0.15 * p;
+          shRX = -2.2 - p * 0.6;              // both hands grip shaft, raise mace overhead
+          elRX = -1.7 - p * 0.2;
+          shLX = -1.2 - p * 0.3;              // left fist at hip then rises
+          elLX = -1.55 - p * 0.1;
+          wRotZ = p * 2.2;                    // lift mace head high overhead
+          wBopY = p * 0.45;                   // hop slightly off ground
+        } else if (isA) {
+          torsoX = 0.48 * p;                  // slam straight down onto floor
+          headX = -0.15 * p;
+          shRX = -2.45 + p * 2.2;
+          elRX = -1.7;
+          shLX = -1.1;
+          elLX = -1.55;
+          wRotZ = 2.2 - p * 4.4;              // mace head crashes to floor
+          wBopY = 0.45 - p * 0.9;             // ground-shake slam
+          kneeRX = 1.17 + p * 0.2;
+          kneeLX = 0.83 + p * 0.2;
+        } else {
+          const r = 1 - p;                    // lever mace back to shoulder, chest-out pose
+          torsoX = 0.32 * r;
+          headX = 0.1 * r;
+          shRX = -2.2 * r;
+          elRX = -1.7;
+          shLX = -1.2 * r;
+          elLX = -1.55;
+          wRotZ = r * 2.2;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 6. ROCKET HAMMER — thruster-propelled skyward launcher
+      // -----------------------------------------------------------------------
+      else if (wpn === 'rocket_hammer') {
+        if (isW) {
+          torsoX = -0.28 * p;                 // thrusters pull upper body backward
+          headX = 0.12 * p;
+          kneeRX = 1.02 + 0.12 * p;
+          kneeLX = 0.68 + 0.12 * p;
+          shRX = -2.2 - p * 0.5;
+          elRX = -1.7 - p * 0.1;
+          shLX = -1.2 - p * 0.3;
+          elLX = -1.55 - p * 0.1;
+          wRotZ = p * 1.6;                    // hammer tilts back as thrusters ignite
+        } else if (isA) {
+          torsoX = 0.52 * p;                  // rocket thrust forward
+          headX = -0.1 * p;
+          torsoY = p * Math.PI * 1.5;         // airborne front-flip somersault smash
+          shRX = -2.4 + p * 2.6;
+          elRX = -1.7;
+          shLX = -1.1;
+          elLX = -1.55;
+          wRotZ = 1.6 - p * 3.8;              // hammer comes down in arc
+          wBopY = p * 0.7;                    // rocket propels forward/up
+          kneeRX = 0.6 + p * 0.5;             // legs tuck during flip
+          kneeLX = 0.2 + p * 0.5;
+        } else {
+          const r = 1 - p;
+          torsoX = 0.38 * r;
+          headX = 0;
+          torsoY = 0;
+          shRX = -2.2 * r;
+          elRX = -1.7;
+          shLX = -1.2 * r;
+          elLX = -1.55;
+          wRotZ = r * 1.6;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 7. VAJRA TRISHUL — long-range chain-lightning spear lunge
+      // -----------------------------------------------------------------------
+      else if (wpn === 'vajra_trishul') {
+        if (isW) {
+          torsoX = -0.18 * p;
+          headX = 0.08 * p;                   // focus down the spear line
+          hipRX = -0.78 + p * 0.35;           // coil right hip like a spring
+          kneeRX = 1.05 + p * 0.25;
+          kneeLX = 0.72 + p * 0.15;
+          shRX = -0.92 - p * 0.7;             // draw trishul backward
+          elRX = -1.12 - p * 0.2;
+          shLX = -1.32 - p * 0.15;            // left hand guides middle of shaft forward
+          elLX = -1.55 - p * 0.1;
+        } else if (isA) {
+          torsoX = 0.5 * p;                   // deep sliding lunge
+          headX = -0.08 * p;
+          hipRX = -0.48;
+          kneeRX = 1.3;
+          shRX = -1.3 + p * 2.4;              // thrust forward at maximum reach
+          elRX = -1.12 + p * 1.0;
+          shLX = -1.25;
+          elLX = -1.45;
+        } else {
+          const r = 1 - p;
+          torsoX = 0.42 * r;
+          headX = 0.08 * r;
+          hipRX = -0.78 * r;
+          kneeRX = 1.05 * r;
+          kneeLX = 0.72 * r;
+          shRX = -0.92 * r;
+          elRX = -1.12;
+          shLX = -1.32 * r;
+          elLX = -1.55;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 8. URUMI WHIP-SWORD — 360° Kalaripayattu blade tornado
+      // -----------------------------------------------------------------------
+      else if (wpn === 'urumi_whip') {
+        const spin = p * Math.PI * 4;         // 360° dervish rotation
+        if (isW) {
+          torsoX = 0.15 * p;                  // sharp wrist snap whips blade backward
+          headX = -0.1 * p;
+          hipRX = -0.68 - p * 0.1;
+          kneeRX = 1.02 + p * 0.1;
+          kneeLX = 0.68 + p * 0.1;
+          shRX = -1.55 - p * 0.4;
+          elRX = -0.12 - p * 0.2;
+          shLX = -1.1 - p * 0.2;
+          elLX = -0.25 - p * 0.2;
+          wSpinY = p * 8;                     // blade begins to whirl
+        } else if (isA) {
+          torsoX = 0.25;                      // pivot into dervish spin
+          headX = Math.sin(spin) * 0.1;       // head whips with rotation
+          torsoY = spin;                      // full 360° body rotation
+          shRX = -1.55;
+          elRX = -0.12;
+          shLX = -1.1;
+          elLX = -0.25;
+          wSpinY = spin * 2;                  // 2-3 concentric whip-blade rings swirl
+          kneeRX = 0.85;
+          kneeLX = 0.55;                      // light on feet during spin
+        } else {
+          const r = 1 - p;
+          torsoX = 0.15 * r;
+          headX = 0;
+          torsoY = 0;
+          shRX = -1.55 * r;
+          elRX = -0.12;
+          shLX = -1.1 * r;
+          elLX = -0.25;
+          wSpinY = spin * r;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 9. GRAPPLING CHAIN — live tethered hook & yank
+      // -----------------------------------------------------------------------
+      else if (wpn === 'grappling_chain') {
+        const yank = p >= 0.55;
+        if (isW) {
+          torsoX = 0.38;                      // spin hook in tight vertical loop beside arm
+          headX = 0.05 * p;
+          hipRX = -0.7 + p * 0.05;
+          kneeRX = 0.95;
+          kneeLX = 0.72;
+          shRX = -1.58 + p * 0.4;
+          elRX = -0.12;
+          shLX = -1.15;
+          elLX = -1.55;
+          wSpinY = p * 10;                    // hook spins tight loop
+        } else if (isA) {
+          torsoX = yank ? -0.32 : 0.38;       // lean back 30° planting both heels
+          headX = yank ? 0.2 : 0.05;
+          hipRX = yank ? -0.35 : -0.7;        // heels planted, braced
+          kneeRX = yank ? 1.4 : 0.95;
+          kneeLX = yank ? 1.0 : 0.72;
+          shRX = yank ? -0.45 : -1.58;
+          elRX = yank ? -1.85 : -0.12;        // arms brace against the yank
+          shLX = yank ? -0.95 : -1.15;
+          elLX = yank ? -1.5 : -1.55;
+          wBopY = yank ? -0.35 : 0;
+        } else {
+          const r = 1 - p;
+          torsoX = 0.38 * r;
+          headX = 0.05 * r;
+          hipRX = -0.7 * r;
+          kneeRX = 0.95 * r;
+          kneeLX = 0.72 * r;
+          shRX = -1.58 * r;
+          elRX = -0.12;
+          shLX = -1.15 * r;
+          elLX = -1.55;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 10. CYBER RAILGUN — precision charge & recoil laser beam
+      // -----------------------------------------------------------------------
+      else if (wpn === 'cyber_railgun') {
+        const recoil = p >= 0.32 && p <= 0.7 ? Math.sin(((p - 0.32) / 0.38) * Math.PI) * 0.34 : 0;
         torsoY = 0.42;
-        torsoX = -recoil * 0.55;
-        shRX = -1.48 - recoil;
-        elRX = -0.28;
-        shLX = -1.2 - recoil * 0.75;
-        elLX = -0.72;
-      } else if (wpn === 'gandiva_bow') {
-        const draw = attackProgress < 0.42 ? attackProgress / 0.42 : 1 - (attackProgress - 0.42) / 0.58;
+        if (isW) {
+          torsoX = -0.1 * p;                  // knees lock into wide braced stance
+          headX = 0.05 * p;                   // eye down the targeting laser
+          kneeRX = 1.02 + 0.15 * p;           // braced wide stance
+          kneeLX = 0.68 + 0.15 * p;
+          shRX = -1.48 - p * 0.1;
+          elRX = -0.28 - p * 0.1;
+          shLX = -1.2 - p * 0.1;
+          elLX = -0.72 - p * 0.1;
+        } else if (isA) {
+          torsoX = -recoil * 0.6;             // sliding boot-skid recoil pushes warrior back
+          headX = recoil * 0.3;
+          shRX = -1.48 - recoil;
+          elRX = -0.28 - recoil * 0.5;
+          shLX = -1.2 - recoil * 0.8;
+          elLX = -0.72 - recoil * 0.5;
+          // glowing heat vents open on the gun during fire
+        } else {
+          const r = 1 - p;
+          torsoX = -0.1 * r;
+          headX = 0.05 * r;
+          kneeRX = (1.02 + 0.15) * r;
+          kneeLX = (0.68 + 0.15) * r;
+          shRX = -1.48 * r;
+          elRX = -0.28 * r;
+          shLX = -1.2 * r;
+          elLX = -0.72 * r;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 11. GANDIVA ENERGY BOW — celestial archer draw & triple volley
+      // -----------------------------------------------------------------------
+      else if (wpn === 'gandiva_bow') {
+        const draw = p < 0.42 ? p / 0.42 : 1 - (p - 0.42) / 0.58;
         torsoY = 0.54;
-        shLX = -1.45;
-        elLX = -0.28;
-        shRX = -1.12 - draw * 0.35;
-        elRX = -1.65 - draw * 0.35;
-      } else if (wpn === 'tower_shield') {
-        // Heavy shoulder-forward ramming shield bash
-        torsoX = 0.46;
-        torsoY = 0.16;
-        hipRX = -0.7;
-        kneeRX = 0.95;
-        shRX = -1.55;
-        shRZ = -0.18;
-        elRX = -0.92;
-      } else if (attackVariant === 'low_sweep') {
-        pelvisY = legLen * 1.4;
-        torsoX = 0.45;
-        shRX = -0.65 + 0.9 * swing;
-        elRX = -0.25;
-      } else if (attackVariant === 'up_antier') {
-        torsoX = -0.15;
-        shRX = 0.2 - 2.4 * swing;
-        elRX = -0.3;
-      } else if (isHeavyWpn) {
-        torsoX = 0.35;
-        shRX = -1.5 + swing;
-        elRX = -0.25;
-      } else {
-        torsoX = attackProgress < 0.3 ? -0.15 : 0.32;
-        shRX = attackProgress < 0.3 ? -2.35 : -2.35 + 2.35 * swing;
-        elRX = -0.35;
+        headX = -0.08 * draw;                 // sight along the arrow
+        if (isW) {
+          shLX = -1.45;                       // left arm extended holding bow vertically
+          elLX = -0.28;
+          shRX = -1.12 - draw * 0.4;          // right hand draws bowstring to cheek
+          elRX = -1.65 - draw * 0.45;
+          torsoX = 0.25 * draw;
+        } else if (isA) {
+          shLX = -1.45 + draw * 0.2;          // release string with crisp snap
+          elLX = -0.28 + draw * 0.2;
+          shRX = -1.52 + draw * 0.6;          // right hand snaps back after release
+          elRX = -2.1 + draw * 0.8;
+          torsoX = 0.25 - draw * 0.2;
+        } else {
+          const r = 1 - p;
+          shLX = -1.45 * r;
+          elLX = -0.28 * r;
+          shRX = -1.12 * r;
+          elRX = -1.65 * r;
+          torsoX = 0.25 * r;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // 12. TOWER SHIELD — hex-barrier guard & wall-slam bash
+      // -----------------------------------------------------------------------
+      else if (wpn === 'tower_shield') {
+        if (isW) {
+          torsoX = 0.48;                      // tuck chin and shoulder tightly behind shield
+          headX = 0.1 * p;                    // eyes peeking over shield rim
+          torsoY = 0.16;
+          hipRX = -0.75;
+          kneeRX = 1.05;                      // plant back foot
+          kneeLX = 0.8;
+          shRX = -1.6;
+          shRZ = -0.2;
+          elRX = -1.0;
+          shLX = -1.05;                       // left arm braces the shield
+          elLX = -1.5;
+        } else if (isA) {
+          torsoX = 0.48 + p * 0.35;           // charge forward heavy shield-ram bash
+          headX = 0.1;
+          torsoY = 0.16 + p * 0.25;
+          hipRX = -0.75;
+          kneeRX = 1.05 - p * 0.2;
+          kneeLX = 0.8 - p * 0.1;
+          shRX = -1.6 + p * 0.6;
+          elRX = -1.0 + p * 0.5;
+          shLX = -1.05;
+          elLX = -1.5 + p * 0.2;
+        } else {
+          const r = 1 - p;                    // return to fortress guard stance
+          torsoX = 0.48 * r;
+          headX = 0.1 * r;
+          torsoY = 0.16 * r;
+          hipRX = -0.75 * r;
+          kneeRX = 1.05 * r;
+          kneeLX = 0.8 * r;
+          shRX = -1.6 * r;
+          shRZ = -0.2 * r;
+          elRX = -1.0 * r;
+          shLX = -1.05 * r;
+          elLX = -1.5 * r;
+        }
+      }
+      // -----------------------------------------------------------------------
+      // Shared weapon-mesh transform (applied after the switch)
+      // -----------------------------------------------------------------------
+      if (this.weaponMainMesh) {
+        this.weaponMainMesh.rotation.y = wSpinY;
+        this.weaponMainMesh.rotation.z = wRotZ;
+        this.weaponMainMesh.rotation.x = wRotX;
+        this.weaponMainMesh.position.y = wBopY;
+        this.weaponMainMesh.scale.setScalar(wScale);
+      }
+      // Dual-wield: animate left-hand weapon mesh independently (opposed/mirrored to right)
+      if (this.weaponOffMesh && (wpn === 'twin_daggers' || wpn === 'bagh_nakh')) {
+        this.weaponOffMesh.rotation.y = -wSpinY * 0.75;
+        this.weaponOffMesh.rotation.z = -wRotZ * 0.75;
+        this.weaponOffMesh.rotation.x = wRotX * 0.5;
+        this.weaponOffMesh.position.y = wBopY * 0.6;
+        this.weaponOffMesh.scale.setScalar(wScale);
       }
     } else if (anim === 'special') {
       torsoY = Math.sin(animTime * 12) * 0.4;

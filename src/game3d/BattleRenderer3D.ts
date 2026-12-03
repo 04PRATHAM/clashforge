@@ -20,7 +20,7 @@ export class BattleRenderer3D {
   private p2Model: FighterModel3D;
 
   private projMeshes = new Map<string, THREE.Object3D>();
-  private tetherMeshes = new Map<string, THREE.Line>();
+  private tetherMeshes = new Map<string, THREE.Object3D>(); // segmented chain groups or lines
   private chakramTrails = new Map<string, THREE.Line>(); // glowing light-trail ribbon behind the chakram
   private zoneMeshes = new Map<string, THREE.Object3D>();
   private fxMeshes: Array<{ mesh: THREE.Object3D; life: number; maxLife: number }> = [];
@@ -157,6 +157,7 @@ export class BattleRenderer3D {
         blocking: f.blocking,
         counterStance: f.counterStanceTimer > 0,
       });
+      model.syncVFX(dt);
     }
 
     // Dash 3D Speed Streaks
@@ -306,19 +307,58 @@ export class BattleRenderer3D {
 
       if (p.kind === 'chain_hook' && p.originX !== undefined && p.originY !== undefined) {
         let line = this.tetherMeshes.get(p.id);
-        const pts = [
-          new THREE.Vector3(toWorldX(p.originX, arena.width), toWorldY(p.originY, arena.groundY), 0),
-          new THREE.Vector3(wx, wy, 0),
-        ];
+        const origin = new THREE.Vector3(toWorldX(p.originX, arena.width), toWorldY(p.originY, arena.groundY), 0);
+        const dest = new THREE.Vector3(wx, wy, 0);
+        const dist = origin.distanceTo(dest);
+        const dir = new THREE.Vector3().subVectors(dest, origin).normalize();
         if (!line) {
-          const lGeo = new THREE.BufferGeometry().setFromPoints(pts);
-          const lMat = new THREE.LineBasicMaterial({ color: new THREE.Color(p.color) });
-          line = new THREE.Line(lGeo, lMat);
+          const grp = new THREE.Group();
+          const linkCount = Math.max(6, Math.floor(dist * 6));
+          const linkGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.18, 6);
+          const linkMat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(p.color),
+            transparent: true,
+            opacity: 0.85,
+          });
+          const links: THREE.Mesh[] = [];
+          for (let i = 0; i < linkCount; i++) {
+            const link = new THREE.Mesh(linkGeo, linkMat);
+            link.position.set(i / linkCount * dist, 0, 0);
+            link.rotation.z = Math.PI * 0.5;
+            grp.add(link);
+            links.push(link);
+          }
+          // Glowing hook head at the end
+          const hook = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), new THREE.MeshBasicMaterial({
+            color: new THREE.Color(p.color),
+            transparent: true,
+            opacity: 0.9,
+          }));
+          hook.position.set(dist, 0, 0);
+          grp.add(hook);
+          (grp as any).userData = { links, hook, linkCount, dist };
+          line = grp;
           this.scene.add(line);
           this.tetherMeshes.set(p.id, line);
-        } else {
-          line.geometry.setFromPoints(pts);
         }
+        if (!line) continue;
+        const data = (line as any).userData as { links: THREE.Mesh[]; hook: THREE.Mesh; linkCount: number; dist: number };
+        // Rebuild links if distance changed significantly
+        if (Math.abs(data.dist - dist) > 0.5) {
+          const linkCount = Math.max(6, Math.floor(dist * 6));
+          if (linkCount !== data.linkCount) {
+            // Simple: just rescale existing layout; keep link count stable for perf
+          }
+          data.dist = dist;
+        }
+        // Position chain along origin->dest
+        line.position.copy(origin);
+        line.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
+        data.hook.position.set(dist, 0, 0);
+        for (const link of data.links) {
+          link.visible = dist > 1;
+        }
+        data.hook.visible = dist > 1;
       }
     }
     for (const [id, mesh] of this.projMeshes.entries()) {
@@ -338,8 +378,19 @@ export class BattleRenderer3D {
     for (const [id, line] of this.tetherMeshes.entries()) {
       if (!activeProjIds.has(id)) {
         this.scene.remove(line);
-        line.geometry.dispose();
-        (line.material as THREE.Material).dispose();
+        if (line instanceof THREE.Group) {
+          line.traverse((child) => {
+            if (child instanceof THREE.Mesh) {
+              child.geometry.dispose();
+              (child.material as THREE.Material).dispose();
+            }
+          });
+        } else {
+          if (line instanceof THREE.Mesh) {
+            line.geometry.dispose();
+            (line.material as THREE.Material).dispose();
+          }
+        }
         this.tetherMeshes.delete(id);
       }
     }
@@ -509,8 +560,18 @@ export class BattleRenderer3D {
       }
     });
     for (const line of this.tetherMeshes.values()) {
-      line.geometry.dispose();
-      (line.material as THREE.Material).dispose();
+      this.scene.remove(line);
+      if (line instanceof THREE.Group) {
+        line.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.geometry.dispose();
+            (child.material as THREE.Material).dispose();
+          }
+        });
+      } else if (line instanceof THREE.Mesh) {
+        line.geometry.dispose();
+        (line.material as THREE.Material).dispose();
+      }
     }
     this.envTexture.dispose();
     this.composer.dispose();

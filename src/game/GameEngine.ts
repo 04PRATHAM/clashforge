@@ -776,16 +776,19 @@ export class GameEngine {
       }
     }
 
-    if (f.attackPhase === 'active') {
-      if (!f.isKickAttack && (weapon.style === 'multi_slash' || weapon.style === 'claw_flurry')) {
-        f.vx = f.facing * 220; // maintain forward dashing pressure through 5-hit flurry
-        f.multiHitTick -= dt;
-        if (f.multiHitTick <= 0) {
-          f.multiHitTick = 0.056; // 5 rapid strikes across active window
-          f.attackHitTargets.clear();
-          this.checkMeleeWeaponHit(f, opp);
-          // Rapid X-shaped crossed slash marks
-          this.effects.spawnSlash(
+      if (f.attackPhase === 'active') {
+        if (!f.isKickAttack && (weapon.style === 'multi_slash' || weapon.style === 'claw_flurry')) {
+          f.vx = f.facing * 220; // maintain forward dashing pressure through 5-hit flurry
+          f.multiHitTick -= dt;
+          if (f.multiHitTick <= 0) {
+            f.multiHitTick = 0.056; // 5 rapid strikes across active window
+            f.attackHitTargets.clear();
+            this.checkMeleeWeaponHit(f, opp);
+            // Micro hit-stop + shake on every flurry strike (directional, synced to active frame)
+            this.effects.hitStop = Math.max(this.effects.hitStop, 0.018);
+            this.effects.triggerShake(5, 0.1, this.config.screenShake);
+            // Rapid X-shaped crossed slash marks
+            this.effects.spawnSlash(
             f.x + f.facing * 28,
             f.y - 66,
             weapon.reach * 0.85,
@@ -856,12 +859,14 @@ export class GameEngine {
           16 * scale
         );
         this.effects.spawnShockwave(f.x + f.facing * 36, cy, '#00f0ff', 75 * scale);
+        this.effects.triggerShake(9, 0.2, this.config.screenShake);
         break;
       }
       case 'whip_spin': {
         // Full 360-degree tornado whip arc hitting both in front and behind!
         this.effects.spawnSlash(f.x, cy, weapon.reach * 1.02 * scale, 0, Math.PI * 1.98, elem.color, 13 * scale);
         this.effects.spawnSlash(f.x, cy, weapon.reach * 0.72 * scale, 0.4, Math.PI * 2.2, '#ffffff', 6 * scale);
+        this.effects.triggerShake(8, 0.18, this.config.screenShake);
         break;
       }
       case 'trishul_thrust': {
@@ -869,6 +874,7 @@ export class GameEngine {
         const reach = weapon.reach * 1.28 * scale;
         this.effects.spawnLightning(f.x + f.facing * 18, cy, f.x + f.facing * reach, cy, elem.color);
         this.effects.spawnLightning(f.x + f.facing * 24, cy - 10, f.x + f.facing * (reach + 36), cy + 8, '#00f0ff');
+        this.effects.triggerShake(8, 0.16, this.config.screenShake);
         this.spawnProjectile({
           owner: f.side,
           element: f.build.element,
@@ -972,6 +978,7 @@ export class GameEngine {
       case 'boomerang_disc': {
         // Throws spinning glowing Chakram that homes toward enemy, hits multiple times, and curves back to hand!
         audioEngine.playProjectile();
+        this.effects.triggerShake(7, 0.15, this.config.screenShake);
         this.spawnProjectile({
           owner: f.side,
           element: f.build.element,
@@ -996,6 +1003,7 @@ export class GameEngine {
       }
       case 'energy_bow': {
         audioEngine.playProjectile();
+        this.effects.triggerShake(6, 0.14, this.config.screenShake);
         const spd = f.build.element === 'vayu' ? 920 : 810;
         const isChargedSpread =
           v === 'neutral_3' || v === 'heavy_breaker' || v === 'up_antier' || f.awakeningTimer > 0;
@@ -1027,6 +1035,7 @@ export class GameEngine {
       case 'chain_pull': {
         // Fires tethered chain hook across the screen -> on hit, stuns and yanks enemy straight to player!
         audioEngine.playProjectile();
+        this.effects.triggerShake(7, 0.16, this.config.screenShake);
         this.spawnProjectile({
           owner: f.side,
           element: f.build.element,
