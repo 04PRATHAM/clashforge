@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, LogOut, Flame } from 'lucide-react';
+import { ActionIconSvg } from '../components/ActionIconSvg';
 import { ABILITIES } from '../data/abilities';
 import { ARENAS } from '../data/arenas';
 import { ELEMENTS } from '../data/elements';
@@ -41,6 +42,7 @@ export const BattleScreen: React.FC<Props> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const arenaFrameRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [paused, setPaused] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>({
@@ -129,7 +131,24 @@ export const BattleScreen: React.FC<Props> = ({
     engineRef.current = engine;
     engine.start();
 
+    let resizeObs: ResizeObserver | null = null;
+    const frameEl = arenaFrameRef.current;
+    if (frameEl && typeof ResizeObserver !== 'undefined') {
+      resizeObs = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = Math.max(1, Math.round(entry.contentRect.width));
+          const h = Math.max(1, Math.round(entry.contentRect.height));
+          renderer3d?.resize(w, h);
+        }
+      });
+      resizeObs.observe(frameEl);
+      if (frameEl.clientWidth > 0 && frameEl.clientHeight > 0) {
+        renderer3d?.resize(frameEl.clientWidth, frameEl.clientHeight);
+      }
+    }
+
     return () => {
+      resizeObs?.disconnect();
       engine.destroy();
       renderer3d?.dispose();
       engineRef.current = null;
@@ -399,6 +418,7 @@ export const BattleScreen: React.FC<Props> = ({
 
       {/* Arena 3D WebGL + 2D HUD Overlay Frame — full viewport, no scroll/clip */}
       <div
+        ref={arenaFrameRef}
         className="cf-arena-frame"
         style={{
           position: 'absolute',
@@ -507,132 +527,226 @@ export const BattleScreen: React.FC<Props> = ({
         )}
 
         {/* Translucent floating touch HUD — corners only, never blocks center of arena */}
-        {showTouch && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              pointerEvents: 'none',
-              zIndex: 22,
-            }}
-          >
-            {/* Bottom-Left: movement pads */}
-            <div
-              style={{
-                position: 'absolute',
-                bottom: 12,
-                left: 10,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-start',
-                gap: 7,
-                pointerEvents: 'auto',
-              }}
-            >
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button className="cf-touch-btn" style={isCompact ? compactBtnStyle : undefined} {...bindTouch('left')}>◀</button>
-              <button className="cf-touch-btn" style={isCompact ? compactBtnStyle : undefined} {...bindTouch('right')}>▶</button>
-            </div>
-            <button className="cf-touch-btn" style={isCompact ? compactBtnStyle : undefined} {...bindTouch('jump')}>JUMP</button>
-            </div>
+        {showTouch && (() => {
+          const k = isCompact ? 0.85 : 1;
+          const pSize = isCompact ? 50 : 58;
+          const sSize = isCompact ? 42 : 48;
+          const arcOffsets = [
+            { right: Math.round(136 * k), bottom: Math.round(16 * k) },
+            { right: Math.round(118 * k), bottom: Math.round(78 * k) },
+            { right: Math.round(60 * k), bottom: Math.round(112 * k) },
+          ];
+          const labelStyle: React.CSSProperties = {
+            fontSize: isCompact ? '0.52rem' : '0.58rem',
+            lineHeight: 1,
+            fontWeight: 800,
+            letterSpacing: '0.03em',
+            marginTop: 1,
+          };
+          const ultReady = hud.p1Ult >= 100;
 
-            {/* Bottom-Right: ergonomic action arc */}
+          return (
             <div
               style={{
                 position: 'absolute',
-                bottom: 10,
-                right: 10,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-end',
-                gap: 7,
-                pointerEvents: 'auto',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                pointerEvents: 'none',
+                zIndex: 22,
               }}
             >
-              <div style={{ display: 'flex', gap: 6 }}>
+              {/* Bottom-Left: Left-thumb movement pad (LEFT / RIGHT + DASH) */}
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 12,
+                  left: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  pointerEvents: 'auto',
+                }}
+              >
                 <button
                   className="cf-touch-btn"
-                  style={
-                    isCompact
-                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#ff1e56' }
-                      : { borderColor: '#ff1e56', minWidth: 46 }
-                  }
-                  {...bindTouch('attack')}
+                  style={{
+                    ...(isCompact ? compactBtnStyle : {}),
+                    width: isCompact ? 50 : 56,
+                    height: isCompact ? 38 : 42,
+                    borderRadius: 999,
+                    borderColor: '#38bdf8',
+                    flexDirection: 'column',
+                  }}
+                  aria-label="Dash"
+                  {...bindTouch('dash')}
                 >
-                  ATK
+                  <ActionIconSvg kind="dash" size={isCompact ? 16 : 18} color="#7dd3fc" />
+                  <span style={labelStyle}>DASH</span>
                 </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    className="cf-touch-btn"
+                    style={{
+                      ...(isCompact ? compactBtnStyle : {}),
+                      width: isCompact ? 50 : 56,
+                      height: isCompact ? 50 : 56,
+                      borderRadius: 16,
+                    }}
+                    aria-label="Move Left"
+                    {...bindTouch('left')}
+                  >
+                    <ActionIconSvg kind="left" size={isCompact ? 22 : 26} color="#e2f8ff" />
+                  </button>
+                  <button
+                    className="cf-touch-btn"
+                    style={{
+                      ...(isCompact ? compactBtnStyle : {}),
+                      width: isCompact ? 50 : 56,
+                      height: isCompact ? 50 : 56,
+                      borderRadius: 16,
+                    }}
+                    aria-label="Move Right"
+                    {...bindTouch('right')}
+                  >
+                    <ActionIconSvg kind="right" size={isCompact ? 22 : 26} color="#e2f8ff" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Bottom-Right: Right-thumb ergonomic arc (JUMP + ATK + BRK + 3 Specials Arc + ULT) */}
+              <div
+                style={{
+                  position: 'absolute',
+                  bottom: 12,
+                  right: 12,
+                  width: Math.round(196 * k),
+                  height: Math.round(182 * k),
+                  pointerEvents: 'auto',
+                }}
+              >
+                {/* Glowing ULT crown above the arc */}
+                <button
+                  className={`cf-touch-btn ${ultReady ? 'cf-btn-gold' : 'cf-btn-ghost'}`}
+                  style={{
+                    position: 'absolute',
+                    right: 2,
+                    bottom: Math.round(126 * k),
+                    width: sSize,
+                    height: sSize,
+                    borderRadius: '50%',
+                    flexDirection: 'column',
+                    borderColor: ultReady ? '#ffd166' : 'rgba(148,163,184,0.35)',
+                    background: ultReady ? 'rgba(255,107,0,0.52)' : 'rgba(8,12,24,0.55)',
+                    boxShadow: ultReady ? '0 0 20px rgba(255,209,102,0.75)' : undefined,
+                  }}
+                  aria-label="Awakening Ultimate"
+                  {...bindTouch('awakening')}
+                >
+                  <ActionIconSvg kind="ult" size={isCompact ? 17 : 19} color={ultReady ? '#fff7cc' : '#94a3b8'} />
+                  <span style={labelStyle}>{ultReady ? 'ULT' : `${hud.p1Ult}%`}</span>
+                </button>
+
+                {/* Guard Break button above JUMP */}
                 <button
                   className="cf-touch-btn"
-                  style={
-                    isCompact
-                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#ffd166' }
-                      : { borderColor: '#ffd166', minWidth: 46 }
-                  }
+                  style={{
+                    position: 'absolute',
+                    right: 2,
+                    bottom: Math.round(68 * k),
+                    width: sSize,
+                    height: sSize,
+                    borderRadius: '50%',
+                    flexDirection: 'column',
+                    borderColor: '#ffd166',
+                  }}
+                  aria-label="Guard Break"
                   {...bindTouch('heavy')}
                 >
-                  BRK
+                  <ActionIconSvg kind="heavy" size={isCompact ? 16 : 18} color="#ffd166" />
+                  <span style={labelStyle}>BRK</span>
+                </button>
+
+                {/* 3 Equipped Special Move buttons in a thumb-friendly arc */}
+                {p1Build.abilities.map((abId, idx) => {
+                  const pos = arcOffsets[idx];
+                  const cd = hud.p1Cooldowns[idx];
+                  const ready = cd <= 0;
+                  const shortTag = ABILITIES[abId].shortName.replace(/\s+/g, '').slice(0, 6).toUpperCase();
+                  return (
+                    <button
+                      key={`${abId}_${idx}`}
+                      className="cf-touch-btn"
+                      style={{
+                        position: 'absolute',
+                        right: pos.right,
+                        bottom: pos.bottom,
+                        width: sSize,
+                        height: sSize,
+                        borderRadius: '50%',
+                        flexDirection: 'column',
+                        borderColor: ready ? '#00f0ff' : 'rgba(148,163,184,0.35)',
+                        opacity: ready ? 0.96 : 0.6,
+                      }}
+                      aria-label={ABILITIES[abId].name}
+                      {...bindTouch(`sp${idx + 1}`)}
+                    >
+                      <ActionIconSvg kind={abId} size={isCompact ? 16 : 18} color={ready ? '#67e8f9' : '#94a3b8'} />
+                      <span style={{ ...labelStyle, color: ready ? '#e2f8ff' : '#ffd166' }}>
+                        {ready ? shortTag : `${cd.toFixed(1)}s`}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                {/* Main ATK button beside JUMP */}
+                <button
+                  className="cf-touch-btn"
+                  style={{
+                    position: 'absolute',
+                    right: Math.round(66 * k),
+                    bottom: 4,
+                    width: pSize,
+                    height: pSize,
+                    borderRadius: '50%',
+                    flexDirection: 'column',
+                    borderColor: '#ff1e56',
+                    background: 'rgba(55, 10, 24, 0.72)',
+                    boxShadow: '0 0 18px rgba(255, 30, 86, 0.4)',
+                  }}
+                  aria-label="Attack"
+                  {...bindTouch('attack')}
+                >
+                  <ActionIconSvg kind="attack" size={isCompact ? 19 : 22} color="#ff85a1" />
+                  <span style={labelStyle}>ATK</span>
+                </button>
+
+                {/* Primary JUMP button at bottom-right corner */}
+                <button
+                  className="cf-touch-btn"
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    bottom: 0,
+                    width: pSize,
+                    height: pSize,
+                    borderRadius: '50%',
+                    flexDirection: 'column',
+                    borderColor: '#22d3ee',
+                    background: 'rgba(8, 28, 42, 0.74)',
+                    boxShadow: '0 0 18px rgba(34, 211, 238, 0.42)',
+                  }}
+                  aria-label="Jump"
+                  {...bindTouch('jump')}
+                >
+                  <ActionIconSvg kind="jump" size={isCompact ? 19 : 22} color="#67e8f9" />
+                  <span style={labelStyle}>JUMP</span>
                 </button>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  className="cf-touch-btn"
-                  style={
-                    isCompact
-                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#00f0ff' }
-                      : { borderColor: '#00f0ff', minWidth: 44 }
-                  }
-                  {...bindTouch('sp1')}
-                >
-                  M1
-                </button>
-                <button
-                  className="cf-touch-btn"
-                  style={
-                    isCompact
-                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#00f0ff' }
-                      : { borderColor: '#00f0ff', minWidth: 44 }
-                  }
-                  {...bindTouch('sp2')}
-                >
-                  M2
-                </button>
-                <button
-                  className="cf-touch-btn"
-                  style={
-                    isCompact
-                      ? { ...compactBtnStyle, minWidth: 'auto' as const, borderColor: '#00f0ff' }
-                      : { borderColor: '#00f0ff', minWidth: 44 }
-                  }
-                  {...bindTouch('sp3')}
-                >
-                  M3
-                </button>
-              </div>
-              <button
-                className={`cf-touch-btn ${hud.p1Ult >= 100 ? 'cf-btn-gold' : 'cf-btn-ghost'}`}
-                style={
-                  isCompact
-                    ? {
-                        ...compactBtnStyle,
-                        minWidth: 'auto' as const,
-                        borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
-                        background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.5)',
-                      }
-                    : {
-                        borderColor: hud.p1Ult >= 100 ? '#ffd166' : 'rgba(148,163,184,0.3)',
-                        background: hud.p1Ult >= 100 ? 'rgba(255,107,0,0.45)' : 'rgba(8,12,24,0.5)',
-                        minWidth: 52,
-                      }
-                }
-                {...bindTouch('awakening')}
-              >
-                ULT
-              </button>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Bottom controls only when touch overlay is NOT active (desktop) */}
@@ -669,10 +783,14 @@ export const BattleScreen: React.FC<Props> = ({
                   style={{
                     padding: '6px 10px',
                     fontSize: '0.72rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
                     borderColor: cd <= 0 ? 'var(--cyan)' : 'rgba(148,163,184,0.2)',
                     opacity: cd <= 0 ? 1 : 0.65,
                   }}
                 >
+                  <ActionIconSvg kind={abId} size={14} color={cd <= 0 ? '#00f0ff' : '#94a3b8'} />
                   <kbd>{keys[idx]}</kbd> {ABILITIES[abId].shortName}{' '}
                   <strong style={{ color: cd <= 0 ? '#06d6a0' : '#ffd166' }}>
                     {cd <= 0 ? 'READY' : `${cd.toFixed(1)}s`}

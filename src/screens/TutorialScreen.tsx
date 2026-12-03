@@ -12,6 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ABILITIES } from '../data/abilities';
+import { ActionIconSvg } from '../components/ActionIconSvg';
 import { ARENAS } from '../data/arenas';
 import { ELEMENTS } from '../data/elements';
 import { STARTER_PRESETS } from '../data/presets';
@@ -104,6 +105,7 @@ export const TutorialScreen: React.FC<Props> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const dojoFrameRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [arenaId, setArenaId] = useState<ArenaId>('cyber_rooftop');
   const [showTouchPad, setShowTouchPad] = useState(false);
@@ -129,12 +131,19 @@ export const TutorialScreen: React.FC<Props> = ({
     audioEngine.stopAmbient();
 
     let renderer3d: BattleRenderer3D | null = null;
+    const frameEl = dojoFrameRef.current;
+    const initW = frameEl && frameEl.clientWidth > 0 ? frameEl.clientWidth : 1200;
+    const initH = frameEl && frameEl.clientHeight > 0 ? frameEl.clientHeight : 675;
     try {
-      renderer3d = new BattleRenderer3D(glCanvas, {
-        arena: ARENAS[arenaId],
-        p1Build: activeFighter,
-        p2Build: dummyBuild,
-      });
+      renderer3d = new BattleRenderer3D(
+        glCanvas,
+        {
+          arena: ARENAS[arenaId],
+          p1Build: activeFighter,
+          p2Build: dummyBuild,
+        },
+        { w: initW, h: initH }
+      );
     } catch {
       renderer3d = null;
     }
@@ -167,7 +176,23 @@ export const TutorialScreen: React.FC<Props> = ({
     engineRef.current = engine;
     engine.start();
 
+    let resizeObs: ResizeObserver | null = null;
+    if (frameEl && typeof ResizeObserver !== 'undefined') {
+      resizeObs = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = Math.max(1, Math.round(entry.contentRect.width));
+          const h = Math.max(1, Math.round(entry.contentRect.height));
+          renderer3d?.resize(w, h);
+        }
+      });
+      resizeObs.observe(frameEl);
+      if (frameEl.clientWidth > 0 && frameEl.clientHeight > 0) {
+        renderer3d?.resize(frameEl.clientWidth, frameEl.clientHeight);
+      }
+    }
+
     return () => {
+      resizeObs?.disconnect();
       engine.destroy();
       renderer3d?.dispose();
       engineRef.current = null;
@@ -265,7 +290,7 @@ export const TutorialScreen: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="cf-arena-frame" style={{ maxWidth: '100%' }}>
+            <div ref={dojoFrameRef} className="cf-arena-frame" style={{ maxWidth: '100%' }}>
               <canvas ref={glCanvasRef} width={1200} height={675} className="cf-arena-canvas" />
               <canvas
                 ref={canvasRef}
@@ -312,7 +337,12 @@ export const TutorialScreen: React.FC<Props> = ({
                 const cd = hud ? hud.p1Cooldowns[idx] : 0;
                 const keys = ['L', '→+L', '↓+L'];
                 return (
-                  <span key={abId} className="cf-panel" style={{ padding: '5px 9px' }}>
+                  <span
+                    key={abId}
+                    className="cf-panel"
+                    style={{ padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <ActionIconSvg kind={abId} size={14} color={cd <= 0 ? '#06d6a0' : '#ffd166'} />
                     <kbd>{keys[idx]}</kbd> {ABILITIES[abId].shortName}:{' '}
                     <strong style={{ color: cd <= 0 ? '#06d6a0' : '#ffd166' }}>
                       {cd <= 0 ? 'READY' : `${cd.toFixed(1)}s`}
@@ -330,34 +360,113 @@ export const TutorialScreen: React.FC<Props> = ({
                   borderTop: '1px solid rgba(148,163,184,0.2)',
                   display: 'flex',
                   justifyContent: 'space-between',
-                  alignItems: 'center',
+                  alignItems: 'flex-end',
                   gap: 10,
+                  flexWrap: 'wrap',
                 }}
               >
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <button className="cf-touch-btn" {...bindTouch('left')}>◀</button>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <button className="cf-touch-btn" {...bindTouch('jump')}>JUMP</button>
-                    <button className="cf-touch-btn" {...bindTouch('crouch')}>LOW</button>
-                    <button className="cf-touch-btn" {...bindTouch('dash')}>DASH</button>
+                {/* Left side: horizontal movement + dash/low (NO jump on left) */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="cf-touch-btn"
+                      style={{ flexDirection: 'column', borderColor: '#38bdf8' }}
+                      {...bindTouch('dash')}
+                    >
+                      <ActionIconSvg kind="dash" size={16} color="#7dd3fc" />
+                      <span style={{ fontSize: '0.54rem' }}>DASH</span>
+                    </button>
+                    <button
+                      className="cf-touch-btn"
+                      style={{ flexDirection: 'column', borderColor: 'rgba(148,163,184,0.55)' }}
+                      {...bindTouch('crouch')}
+                    >
+                      <span style={{ fontSize: '0.68rem' }}>▼</span>
+                      <span style={{ fontSize: '0.52rem' }}>LOW</span>
+                    </button>
                   </div>
-                  <button className="cf-touch-btn" {...bindTouch('right')}>▶</button>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="cf-touch-btn" aria-label="Move Left" {...bindTouch('left')}>
+                      <ActionIconSvg kind="left" size={22} />
+                    </button>
+                    <button className="cf-touch-btn" aria-label="Move Right" {...bindTouch('right')}>
+                      <ActionIconSvg kind="right" size={22} />
+                    </button>
+                  </div>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 50px)', gap: 7 }}>
-                  <button className="cf-touch-btn" style={{ borderColor: '#ffd166' }} {...bindTouch('sp1')}>SP1</button>
-                  <button className="cf-touch-btn" style={{ borderColor: '#ffd166' }} {...bindTouch('sp2')}>SP2</button>
-                  <button className="cf-touch-btn" style={{ borderColor: '#ffd166' }} {...bindTouch('sp3')}>SP3</button>
-                  <button className="cf-touch-btn" style={{ borderColor: '#ff1e56' }} {...bindTouch('attack')}>WPN</button>
-                  <button className="cf-touch-btn" style={{ borderColor: '#00f0ff' }} {...bindTouch('kick')}>KICK</button>
-                  <button className="cf-touch-btn" style={{ borderColor: '#ff6b00' }} {...bindTouch('heavy')}>BRK</button>
-                  <button
-                    className="cf-touch-btn"
-                    style={{ gridColumn: '1 / -1', width: '100%', borderRadius: 10, height: 38, borderColor: '#ff6b00' }}
-                    {...bindTouch('awakening')}
-                  >
-                    AWAKEN
-                  </button>
+                {/* Right side: ergonomic arc (Specials + KICK/BRK above ATK + JUMP) */}
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {activeFighter.abilities.map((abId, idx) => {
+                      const cd = hud ? hud.p1Cooldowns[idx] : 0;
+                      const ready = cd <= 0;
+                      return (
+                        <button
+                          key={`${abId}_pad_${idx}`}
+                          className="cf-touch-btn"
+                          style={{
+                            borderColor: ready ? '#00f0ff' : 'rgba(148,163,184,0.35)',
+                            borderRadius: '50%',
+                            flexDirection: 'column',
+                            opacity: ready ? 0.96 : 0.6,
+                          }}
+                          {...bindTouch(`sp${idx + 1}`)}
+                        >
+                          <ActionIconSvg kind={abId} size={17} color={ready ? '#67e8f9' : '#94a3b8'} />
+                          <span style={{ fontSize: '0.52rem' }}>
+                            {ready ? ABILITIES[abId].shortName.replace(/\s+/g, '').slice(0, 6).toUpperCase() : `${cd.toFixed(1)}s`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      className="cf-touch-btn"
+                      style={{
+                        borderColor: hud && hud.p1Ult >= 100 ? '#ffd166' : '#ff6b00',
+                        borderRadius: '50%',
+                        flexDirection: 'column',
+                      }}
+                      {...bindTouch('awakening')}
+                    >
+                      <ActionIconSvg kind="ult" size={17} color="#ffd166" />
+                      <span style={{ fontSize: '0.52rem' }}>ULT</span>
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <button
+                      className="cf-touch-btn"
+                      style={{ borderColor: '#ffd166', borderRadius: '50%', flexDirection: 'column' }}
+                      {...bindTouch('heavy')}
+                    >
+                      <ActionIconSvg kind="heavy" size={16} color="#ffd166" />
+                      <span style={{ fontSize: '0.52rem' }}>BRK</span>
+                    </button>
+                    <button
+                      className="cf-touch-btn"
+                      style={{ borderColor: '#00f0ff', borderRadius: '50%', flexDirection: 'column' }}
+                      {...bindTouch('kick')}
+                    >
+                      <ActionIconSvg kind="kick" size={16} color="#67e8f9" />
+                      <span style={{ fontSize: '0.52rem' }}>KICK</span>
+                    </button>
+                    <button
+                      className="cf-touch-btn"
+                      style={{ borderColor: '#ff1e56', borderRadius: '50%', flexDirection: 'column' }}
+                      {...bindTouch('attack')}
+                    >
+                      <ActionIconSvg kind="attack" size={18} color="#ff85a1" />
+                      <span style={{ fontSize: '0.54rem' }}>ATK</span>
+                    </button>
+                    <button
+                      className="cf-touch-btn"
+                      style={{ borderColor: '#22d3ee', borderRadius: '50%', flexDirection: 'column' }}
+                      {...bindTouch('jump')}
+                    >
+                      <ActionIconSvg kind="jump" size={18} color="#67e8f9" />
+                      <span style={{ fontSize: '0.54rem' }}>JUMP</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

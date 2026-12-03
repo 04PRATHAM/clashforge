@@ -1,13 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00f0ff"/>
-      <stop offset="50%" stop-color="#9d4edd"/>
-      <stop offset="100%" stop-color="#ff6b00"/>
+    <radialGradient id="bgGlow" cx="50%" cy="46%" r="54%">
+      <stop offset="0%" stop-color="#17243b" />
+      <stop offset="65%" stop-color="#0b101d" />
+      <stop offset="100%" stop-color="#06070b" />
+    </radialGradient>
+    <linearGradient id="goldBlade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff4b8" />
+      <stop offset="45%" stop-color="#f7b731" />
+      <stop offset="100%" stop-color="#d97706" />
     </linearGradient>
+    <linearGradient id="cyanEdge" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e0ffff" />
+      <stop offset="50%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#0891b2" />
+    </linearGradient>
+    <filter id="glow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="1.6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
   </defs>
-  <rect width="64" height="64" rx="12" fill="#06070b"/>
-  <circle cx="32" cy="32" r="24" fill="none" stroke="url(#g)" stroke-width="2.5" stroke-dasharray="6 3"/>
-  <polygon points="32,10 38,26 54,32 38,38 32,54 26,38 10,32 26,26" fill="none" stroke="#ffd166" stroke-width="2.5"/>
-  <circle cx="32" cy="32" r="5" fill="#00f0ff"/>
+
+  <rect width="64" height="64" rx="14" fill="url(#bgGlow)" />
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#f7b731" stroke-opacity="0.35" stroke-width="1.5" />
+
+  <!-- Outer Spinning Chakra Ring -->
+  <g filter="url(#glow)">
+    <circle cx="32" cy="32" r="22" fill="none" stroke="url(#cyanEdge)" stroke-width="2" stroke-dasharray="6 3.5" opacity="0.9" />
+    <circle cx="32" cy="32" r="15.5" fill="none" stroke="url(#goldBlade)" stroke-width="1.4" opacity="0.75" />
+    <!-- Chakra Spikes -->
+    <polygon
+      points="32,5 34.4,11.5 32,9.8 29.6,11.5"
+      fill="#f7b731"
+    />
+    <polygon
+      points="32,59 34.4,52.5 32,54.2 29.6,52.5"
+      fill="#f7b731"
+    />
+    <polygon
+      points="5,32 11.5,29.6 9.8,32 11.5,34.4"
+      fill="#22d3ee"
+    />
+    <polygon
+      points="59,32 52.5,29.6 54.2,32 52.5,34.4"
+      fill="#22d3ee"
+    />
+  </g>
+
+  <!-- Crossed Mythic-Cyber Swords -->
+  <g filter="url(#glow)" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Sword 1 (bottom-left to top-right, Golden Astra Blade) -->
+    <path d="M16 48 L22 42" stroke="#f7b731" stroke-width="3.2" />
+    <path d="M19.5 38.5 L25.5 44.5" stroke="#fbbf24" stroke-width="2.6" />
+    <polygon points="22.5,41.5 46,14 49,15 24.5,43.5" fill="url(#goldBlade)" />
+    <circle cx="15" cy="49" r="2.2" fill="#22d3ee" />
+
+    <!-- Sword 2 (bottom-right to top-left, Cyan Cyber Blade) -->
+    <path d="M48 48 L42 42" stroke="#22d3ee" stroke-width="3.2" />
+    <path d="M44.5 38.5 L38.5 44.5" stroke="#67e8f9" stroke-width="2.6" />
+    <polygon points="41.5,41.5 18,14 15,15 39.5,43.5" fill="url(#cyanEdge)" />
+    <circle cx="49" cy="49" r="2.2" fill="#f7b731" />
+  </g>
+
+  <!-- Central Clash Core -->
+  <polygon points="32,25 36.5,32 32,39 27.5,32" fill="#06070b" stroke="#fde68a" stroke-width="1.5" />
+  <circle cx="32" cy="32" r="2.6" fill="#22d3ee" />
 </svg>

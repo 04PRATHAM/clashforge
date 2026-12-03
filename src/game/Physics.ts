@@ -4,6 +4,54 @@ import { FighterRuntime } from './runtimeTypes';
 
 export const GRAVITY = 1480;
 
+export function getArenaHorizontalBounds(
+  arena: ArenaDefinition,
+  roleWidth: number,
+  suddenDeathShrink = 0
+): { minX: number; maxX: number } {
+  const margin = Math.max(24, roleWidth * 0.55);
+  const shrinkInset = Math.max(0, suddenDeathShrink * 0.15);
+  const minX = Math.min(arena.width * 0.45, Math.max(margin, shrinkInset + margin));
+  const maxX = Math.max(arena.width * 0.55, Math.min(arena.width - margin, arena.width - shrinkInset - margin));
+  return { minX, maxX };
+}
+
+export function getArenaVerticalBounds(
+  arena: ArenaDefinition,
+  roleHeight: number
+): { minY: number; maxY: number } {
+  const minY = Math.max(68, roleHeight * 0.8);
+  const maxY = arena.groundY;
+  return { minY, maxY };
+}
+
+export function clampFighterToArena(
+  f: FighterRuntime,
+  arena: ArenaDefinition,
+  suddenDeathShrink = 0
+): void {
+  const role = ROLES[f.build.role];
+  const { minX, maxX } = getArenaHorizontalBounds(arena, role.width, suddenDeathShrink);
+  const { minY, maxY } = getArenaVerticalBounds(arena, role.height);
+
+  if (f.x < minX) {
+    f.x = minX;
+    if (f.vx < 0) f.vx = 0;
+  } else if (f.x > maxX) {
+    f.x = maxX;
+    if (f.vx > 0) f.vx = 0;
+  }
+
+  if (f.y < minY) {
+    f.y = minY;
+    if (f.vy < 0) f.vy = 0;
+  } else if (f.y > maxY) {
+    f.y = maxY;
+    if (f.vy > 0) f.vy = 0;
+    f.grounded = true;
+  }
+}
+
 export function stepFighterPhysics(
   f: FighterRuntime,
   arena: ArenaDefinition,
@@ -105,17 +153,8 @@ export function stepFighterPhysics(
     }
   }
 
-  // Arena horizontal boundaries (respecting Sudden Death safe bounds slightly, though hazard damages outside)
-  const margin = role.width * 0.55;
-  const minX = Math.max(margin, suddenDeathShrink * 0.15 + margin);
-  const maxX = Math.min(arena.width - margin, arena.width - suddenDeathShrink * 0.15 - margin);
-  if (f.x < minX) {
-    f.x = minX;
-    if (f.vx < 0) f.vx = 0;
-  } else if (f.x > maxX) {
-    f.x = maxX;
-    if (f.vx > 0) f.vx = 0;
-  }
+  // Strict horizontal & vertical arena boundary clamping
+  clampFighterToArena(f, arena, suddenDeathShrink);
 
   return { hitJumpPad, landed: !wasGrounded && f.grounded };
 }
@@ -131,7 +170,9 @@ export function separateFighters(a: FighterRuntime, b: FighterRuntime, arenaWidt
   if (dy < Math.min(roleA.height, roleB.height) * 0.78 && Math.abs(dx) < minDist) {
     const push = (minDist - Math.abs(dx)) * 0.5;
     const dir = dx >= 0 ? 1 : -1;
-    a.x = Math.max(30, Math.min(arenaWidth - 30, a.x - dir * push));
-    b.x = Math.max(30, Math.min(arenaWidth - 30, b.x + dir * push));
+    const marginA = Math.max(24, roleA.width * 0.55);
+    const marginB = Math.max(24, roleB.width * 0.55);
+    a.x = Math.max(marginA, Math.min(arenaWidth - marginA, a.x - dir * push));
+    b.x = Math.max(marginB, Math.min(arenaWidth - marginB, b.x + dir * push));
   }
 }

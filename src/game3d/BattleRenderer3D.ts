@@ -53,13 +53,14 @@ export class BattleRenderer3D {
     this.scene.environmentIntensity = 0.55;
     pmremGenerator.dispose();
 
-    const aspect = Math.max(0.01, viewport.w / Math.max(1, viewport.h));
-    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 120);
-    // Responsive distance based on both viewport width & height.
-    const dist = Math.max(11, 16 / aspect);
-    // Elevated above the floor so it never clips under or stares at ground tiles.
-    this.camera.position.set(0, Math.max(3.2, 3.6), dist);
-    this.camera.lookAt(0, 1.8, 0);
+    const aspect = Math.max(0.25, viewport.w / Math.max(1, viewport.h));
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.1, 180);
+    // Compute distance so the full arena width (minX..maxX) and jump ceiling fit inside viewport.
+    const dist = this.computeScreenFitDistance(aspect, snap.arena.width);
+    this.camCurY = 3.8;
+    this.camCurZ = dist;
+    this.camera.position.set(0, this.camCurY, dist);
+    this.camera.lookAt(0, 2.7, 0);
     this.rendererSize = { w: viewport.w, h: viewport.h };
 
     this.arena3d = new ArenaScene3D(this.scene, snap.arena);
@@ -111,6 +112,17 @@ export class BattleRenderer3D {
     this.scene.add(this.arcGroup);
   }
 
+  /** Compute camera distance ensuring 100% of arena width and jump ceiling stay in view. */
+  private computeScreenFitDistance(aspect: number, arenaWidth: number): number {
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const safeAspect = Math.max(0.25, aspect);
+    const halfStageW = arenaWidth * 0.5 * WORLD_SCALE + 0.9;
+    const halfStageH = 5.8;
+    const distH = halfStageW / (tanHalfV * safeAspect);
+    const distV = halfStageH / tanHalfV;
+    return Math.max(distH, distV) * 1.04;
+  }
+
   /** Handle mount + resize / orientation change: keep canvas, composer & camera aspect in sync. */
   public resize(w: number, h: number): void {
     this.renderer.setSize(w, h, false);
@@ -125,7 +137,7 @@ export class BattleRenderer3D {
     const dt = Math.max(0.001, Math.min(0.05, snap.elapsed - this.lastElapsed));
     this.lastElapsed = snap.elapsed;
 
-    const { arena, p1, p2, camX, camY, camZoom, effects } = snap;
+    const { arena, p1, p2, camX, camY, camZoom: _camZoom, effects } = snap;
     this.arena3d.update(snap.elapsed, dt, snap.props, snap.suddenDeathShrink);
 
     // Update 3D Fighters
@@ -518,35 +530,44 @@ export class BattleRenderer3D {
       }
     }
 
-    // 3D Smooth Dynamic Camera Tracking, Awaken Zoom Punch & Shake
-    const awakenZoom = p1.awakeningTimer > 0 || p2.awakeningTimer > 0 ? 0.85 : 0;
-    const desiredCamX = toWorldX(camX, arena.width);
-    // Keep camera elevated (>= 3.2) so it never clips under or stares at ground tiles.
-    const desiredCamY = Math.max(3.2, toWorldY(camY, arena.groundY) + 1.2);
-
-    // Responsive FOV/zoom: force aspect from the live canvas client size + update projection
-    // on mount and every resize/orientation change; distance scales with width & height.
+    // Responsive FOV/screen-fit camera: sync aspect from the live canvas client size and guarantee
+    // the entire arena width (minX..maxX) and vertical jump ceiling fit 100% inside the viewport.
     const cw = this.renderer.domElement.clientWidth;
     const ch = this.renderer.domElement.clientHeight;
     if (cw > 0 && ch > 0 && (cw !== this.rendererSize.w || ch !== this.rendererSize.h)) {
       this.resize(cw, ch);
     }
-    const aspect = Math.max(0.01, this.camera.aspect);
-    const dist = Math.max(11, 16 / aspect);
-    const desiredCamZ = dist / Math.max(1, camZoom * 0.96) - awakenZoom;
+    const aspect = Math.max(0.25, this.camera.aspect);
+    const fitDist = this.computeScreenFitDistance(aspect, arena.width);
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const visibleHalfW = fitDist * tanHalfV * aspect;
+    const halfStagePlayable = arena.width * 0.5 * WORLD_SCALE + 0.45;
+    const maxPan = Math.max(0, visibleHalfW - halfStagePlayable);
+
+    const desiredCamX = THREE.MathUtils.clamp(toWorldX(camX, arena.width) * 0.25, -maxPan, maxPan);
+    const desiredCamY = Math.max(3.6, toWorldY(camY, arena.groundY) * 0.22 + 3.4);
+    const desiredCamZ = fitDist;
+
+    if (desiredCamZ + 60 > this.camera.far) {
+      this.camera.far = Math.max(180, desiredCamZ + 70);
+      this.camera.updateProjectionMatrix();
+    }
 
     const blend = Math.min(1, dt * 10);
     this.camCurX += (desiredCamX - this.camCurX) * blend;
     this.camCurY += (desiredCamY - this.camCurY) * blend;
     this.camCurZ += (desiredCamZ - this.camCurZ) * blend;
-    this.camCurY = Math.max(3.2, this.camCurY);
+    this.camCurY = Math.max(3.4, this.camCurY);
+
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = Math.min(0.012, 0.24 / Math.max(18, this.camCurZ));
+    }
 
     const shakeX = effects.shakeTime > 0 ? (Math.random() - 0.5) * effects.shakeIntensity * 0.04 : 0;
     const shakeY = effects.shakeTime > 0 ? (Math.random() - 0.5) * effects.shakeIntensity * 0.04 : 0;
 
     this.camera.position.set(this.camCurX + shakeX, this.camCurY + shakeY, this.camCurZ);
-    // Look directly at mid-torso height of the fighters.
-    this.camera.lookAt(desiredCamX, 1.8, 0);
+    this.camera.lookAt(this.camCurX * 0.65, 2.7, 0);
 
     this.composer.render();
   }

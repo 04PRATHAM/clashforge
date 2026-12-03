@@ -19,7 +19,7 @@ import { circleIntersectsRect, getFighterHurtbox, rectsIntersect } from './Colli
 import { EffectsManager } from './Effects';
 import { renderFighter } from './FighterRenderer';
 import { InputController } from './InputController';
-import { separateFighters, stepFighterPhysics } from './Physics';
+import { clampFighterToArena, separateFighters, stepFighterPhysics } from './Physics';
 import {
   ArenaZone,
   FighterRuntime,
@@ -1178,10 +1178,10 @@ export class GameEngine {
         this.resolveCombatHit(f, opp, def.baseDamage, 380, -240, 0.06, false);
       }
     } else if (abId === 'flash_step') {
-      const targetX = Math.max(55, Math.min(this.arena.width - 55, opp.x + f.facing * 64));
       this.effects.spawnBurst(f.x, f.y - 45, f.build.colors.glow, 12, 220, 3);
-      f.x = targetX;
+      f.x = opp.x + f.facing * 64;
       f.y = Math.min(f.y, opp.y);
+      clampFighterToArena(f, this.arena, this.suddenDeathShrink);
       f.facing = opp.x >= f.x ? 1 : -1;
       this.effects.spawnBurst(f.x, f.y - 45, ELEMENTS[f.build.element].color, 14, 240, 4);
     } else if (abId === 'maya_clone') {
@@ -1202,7 +1202,8 @@ export class GameEngine {
         cloneBuild: f.build,
         cloneFacing: f.facing,
       });
-      f.x = Math.max(55, Math.min(this.arena.width - 55, f.x - f.facing * 165));
+      f.x = f.x - f.facing * 165;
+      clampFighterToArena(f, this.arena, this.suddenDeathShrink);
       this.effects.spawnBurst(f.x, f.y - 45, elem.color, 12, 180, 3);
     }
   }
@@ -1796,21 +1797,13 @@ export class GameEngine {
   }
 
   private updateCamera(dt: number): void {
-    const midX = (this.p1.x + this.p2.x) * 0.5;
-    const midY = (this.p1.y + this.p2.y) * 0.5 - 88;
-    const dist = Math.abs(this.p1.x - this.p2.x);
-    const vDist = Math.abs(this.p1.y - this.p2.y);
+    // Keep the full arena width (0..arena.width) framed inside the viewport at all times so
+    // neither fighter nor stage walls ever clip off-screen.
+    const targetZoom = 1.0;
+    const clampedX = this.arena.width * 0.5;
+    const clampedY = this.arena.height * 0.5;
 
-    let targetZoom = 1.32 - Math.max(0, dist - 220) * 0.00052 - Math.max(0, vDist - 120) * 0.0006;
-    targetZoom = Math.max(1.0, Math.min(1.34, targetZoom));
-    if (this.slowMoTimer > 0) targetZoom = Math.min(1.44, targetZoom + 0.14);
-
-    const viewW = this.arena.width / targetZoom;
-    const viewH = this.arena.height / targetZoom;
-    const clampedX = Math.max(viewW * 0.5, Math.min(this.arena.width - viewW * 0.5, midX));
-    const clampedY = Math.max(viewH * 0.5, Math.min(this.arena.height - viewH * 0.5, midY + 12));
-
-    const lerp = Math.min(1, dt * 7);
+    const lerp = Math.min(1, dt * 8);
     this.camZoom += (targetZoom - this.camZoom) * lerp;
     this.camX += (clampedX - this.camX) * lerp;
     this.camY += (clampedY - this.camY) * lerp;
