@@ -173,7 +173,7 @@ export class AIController {
         }
 
         // Jump onto platforms or over hazards / vertical chase
-        if (dy < -95 && ai.grounded && Math.random() < 0.65) {
+        if (dy < -225 && ai.grounded && Math.random() < 0.65) {
           this.wantJump = true;
         } else if (
           ai.build.role === 'kalari_assassin' &&

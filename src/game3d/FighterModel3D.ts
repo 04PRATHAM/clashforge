@@ -39,6 +39,7 @@ export interface FighterPose3D {
   hitFlash?: number;
   blocking?: boolean;
   counterStance?: boolean;
+  grounded?: boolean;
 }
 
 interface LoftSlice {
@@ -697,6 +698,7 @@ export class FighterModel3D {
   // Anime-style energy aura: rising flame wisps, ground chakra ring, body rim glow & afterimages
   private energyWisps: Array<{ mesh: THREE.Mesh; baseY: number; phase: number; speed: number }> = [];
   private groundRing!: THREE.Group;
+  private legLen: number;
   private ringOuter!: THREE.Mesh;
   private ringInner!: THREE.Mesh;
   private rimGlowMats: THREE.MeshBasicMaterial[] = [];
@@ -911,6 +913,7 @@ export class FighterModel3D {
 
     const hScale = role.height / 92;
     const legLen = (isDuelistArchetype ? 0.82 : isHeavyArchetype ? 0.74 : 0.76) * hScale;
+    this.legLen = legLen;
     const torsoH = 0.96 * hScale;
 
     // Anime-style energy aura (rising flame wisps, ground chakra ring, body rim glow & dash afterimages)
@@ -2079,7 +2082,7 @@ export class FighterModel3D {
 
   public updatePose(pose: FighterPose3D): void {
     const role = ROLES[this.build.role];
-    const legLen = 0.76 * (role.height / 92);
+    const legLen = this.legLen;
     const {
       x,
       y,
@@ -2093,6 +2096,7 @@ export class FighterModel3D {
       hitFlash = 0,
       blocking = false,
       counterStance = false,
+      grounded = true,
     } = pose;
 
     // Track current attack phase for slash-ribbon VFX sync
@@ -2101,18 +2105,23 @@ export class FighterModel3D {
 
     // Fighters render slightly in front of platforms/background (z = 0.4) so
     // platform edges never slice through the chest or head when standing on them.
-    this.group.position.set(x, y, 0.4);
+    // FOOT_LIFT raises the model so boot soles (which hang ~0.21 below origin) sit on the surface.
+    const FOOT_LIFT = 0.24;
+    this.group.position.set(x, y + FOOT_LIFT, 0.4);
     this.group.rotation.y = facing === 1 ? Math.PI * 0.4 : -Math.PI * 0.4;
 
-    // Anchor ground contact shadow at stage floor y = 0 and scale/fade with jump height
+    // Anchor contact shadow to the surface under the feet (floor when airborne, deck/platform when grounded)
+    const surfaceY = grounded ? y : 0;
+    this.contactShadow.position.y = surfaceY - (y + FOOT_LIFT) + 0.015;
     const groundOffset = Math.max(0, y);
-    this.contactShadow.position.y = -y + 0.015;
     const shadowScale = Math.max(0.42, 1 - groundOffset * 0.12);
     this.contactShadow.scale.set(shadowScale, shadowScale, 1);
     (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(
       0.18,
       0.85 - groundOffset * 0.16
     );
+    // Keep the aura ring hugging the lifted feet
+    this.groundRing.position.y = -FOOT_LIFT;
 
     const floatOffset = role.silhouette.floatOffset > 0 ? Math.sin(animTime * 3.5) * 0.14 + 0.18 : 0;
 
@@ -2940,10 +2949,10 @@ export class FighterModel3D {
     const isDashing = anim === 'dash';
     const isAttacking = anim === 'attack';
 
-    // Ground chakra ring — rotates + pulses outward
+    // Ground chakra ring — rotates + pulses outward (yaw spin keeps it flat on the deck)
     if (this.groundRing) {
       const ringSpeed = isAwake ? 3.5 : 1.6;
-      this.groundRing.rotation.z = animTime * ringSpeed;
+      this.groundRing.rotation.y = animTime * ringSpeed;
       const ringPulse = 1 + Math.sin(animTime * 3.0) * (isAwake ? 0.45 : 0.18);
       this.ringOuter.scale.set(ringPulse, ringPulse, 1);
       this.ringInner.scale.set(ringPulse * 0.9, ringPulse * 0.9, 1);

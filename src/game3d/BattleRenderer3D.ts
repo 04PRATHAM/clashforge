@@ -168,6 +168,7 @@ export class BattleRenderer3D {
         hitFlash: f.hitFlash,
         blocking: f.blocking,
         counterStance: f.counterStanceTimer > 0,
+        grounded: f.grounded,
       });
       model.syncVFX(dt);
     }

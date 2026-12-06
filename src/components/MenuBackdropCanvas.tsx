@@ -77,6 +77,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
           anim: 'idle',
           animTime: t,
           awakening: false,
+          grounded: true,
         });
         p2.updatePose({
           x: 5.4,
@@ -85,6 +86,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
           anim: 'idle',
           animTime: t + 0.9,
           awakening: false,
+          grounded: true,
         });
 
         // Frame both warriors on the right half so the left logo/menu column stays readable

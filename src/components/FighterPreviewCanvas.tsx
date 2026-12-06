@@ -134,6 +134,7 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
             attackProgress: prog,
             awakening,
             blocking: anim === 'block',
+            grounded: true,
           });
           model.group.updateMatrixWorld(true);
           expandVisibleBox(model.group, box);
@@ -168,6 +169,7 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
             attackProgress: attackProg,
             awakening,
             blocking: anim === 'block',
+            grounded: true,
           });
 
           // Apply user 360-degree drag rotation or gentle showcase turntable sway
