@@ -148,11 +148,11 @@ export class BattleRenderer3D {
       const weapon = WEAPONS[f.build.weapon];
       let attackProgress = 0;
       if (f.attackPhase === 'windup') {
-        attackProgress = 0.25 * (1 - f.attackTimer / Math.max(0.01, weapon.windup));
+        attackProgress = 0.3 * (1 - f.attackTimer / Math.max(0.01, weapon.windup));
       } else if (f.attackPhase === 'active') {
-        attackProgress = 0.3 + 0.7 * (1 - f.attackTimer / Math.max(0.01, weapon.active));
+        attackProgress = 0.3 + 0.4 * (1 - f.attackTimer / Math.max(0.01, weapon.active));
       } else if (f.attackPhase === 'recovery') {
-        attackProgress = 1;
+        attackProgress = 0.7 + 0.3 * (1 - f.attackTimer / Math.max(0.01, weapon.recovery));
       }
 
       model.updatePose({

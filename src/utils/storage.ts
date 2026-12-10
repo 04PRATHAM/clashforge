@@ -6,7 +6,24 @@ const KEYS = {
   ACTIVE_FIGHTER: 'clashforge_active_fighter_v1',
   SETTINGS: 'clashforge_settings_v1',
   DAILY_RECORDS: 'clashforge_daily_records_v1',
+  ONBOARDING: 'clashforge_onboarding_v2', // v2: flag only set after completing the flow
 };
+
+export function hasSeenOnboarding(): boolean {
+  try {
+    return localStorage.getItem(KEYS.ONBOARDING) === '1';
+  } catch {
+    return true; // storage blocked → don't trap the user behind an overlay
+  }
+}
+
+export function markOnboardingSeen(): void {
+  try {
+    localStorage.setItem(KEYS.ONBOARDING, '1');
+  } catch {
+    // ignore
+  }
+}
 
 export const DEFAULT_SETTINGS: GameSettings = {
   soundEnabled: true,
@@ -164,6 +181,7 @@ export function clearAllLocalData(): void {
     localStorage.removeItem(KEYS.ACTIVE_FIGHTER);
     localStorage.removeItem(KEYS.SETTINGS);
     localStorage.removeItem(KEYS.DAILY_RECORDS);
+    localStorage.removeItem(KEYS.ONBOARDING);
   } catch {
     // ignore
   }

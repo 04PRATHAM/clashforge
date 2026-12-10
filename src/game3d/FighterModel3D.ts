@@ -16,6 +16,12 @@ import {
 } from './CharacterTextures';
 import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARMOR, GOLD_FILIGREE } from './ReferenceArmor';
 
+// ---- Attack motion easing helpers (weighty realistic timing) ----
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const easeInQuad = (p: number): number => p * p;
+const easeOutCubic = (p: number): number => 1 - Math.pow(1 - p, 3);
+const smoothstep = (p: number): number => { const c = clamp01(p); return c * c * (3 - 2 * c); };
+
 // Emissive color for each selectable Aura pattern (shown as an orbiting halo around the fighter)
 const AURA_COLOR: Record<AuraStyle, string> = {
   cyber_circuit: '#00f0ff',
@@ -162,28 +168,35 @@ export function buildWeaponMesh3D(
 
   const steelMat = new THREE.MeshPhysicalMaterial({
     color: 0x4a4a4e, // brushed battle-worn steel
-    metalness: 0.92,
-    roughness: 0.28,
-    clearcoat: 0.25,
-    clearcoatRoughness: 0.18,
+    metalness: 0.95,
+    roughness: 0.26,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.16,
+    anisotropy: 0.6,        // directional brushed-metal highlight
+    anisotropyRotation: 0,
+    envMapIntensity: 1.35,
     roughnessMap: brushedTex,
     bumpMap: brushedTex,
     bumpScale: 0.008,
   });
   const darkMetalMat = new THREE.MeshPhysicalMaterial({
     color: 0x1a1a1e, // dark gunmetal
-    metalness: 0.78,
-    roughness: 0.42,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.25,
+    metalness: 0.82,
+    roughness: 0.4,
+    clearcoat: 0.5,
+    clearcoatRoughness: 0.22,
+    anisotropy: 0.35,
+    envMapIntensity: 1.2,
     roughnessMap: brushedTex,
   });
   const goldMat = new THREE.MeshPhysicalMaterial({
     color: 0xe3a734,
-    metalness: 0.92,
-    roughness: 0.2,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.16,
+    metalness: 0.95,
+    roughness: 0.18,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.14,
+    anisotropy: 0.45,
+    envMapIntensity: 1.4,
     roughnessMap: brushedTex,
   });
   const glowMat = new THREE.MeshPhysicalMaterial({
@@ -680,6 +693,8 @@ export class FighterModel3D {
   private weaponMountR: THREE.Group;
   private weaponMountL: THREE.Group;
   private weaponMainMesh: THREE.Group;
+  private weaponTipAnchor: THREE.Object3D | null = null; // tracks the blade/head tip for weapon-led VFX
+  private weaponScale = 1; // base construction scale (heavy weapons are larger)
   private weaponOffMesh: THREE.Group | null = null; // second mesh for dual-wield (left hand)
   private chakramFinger!: THREE.Group; // raised-index-finger mount for Sudarshana Chakram
   private capeGroup: THREE.Group;
@@ -1648,6 +1663,15 @@ export class FighterModel3D {
     ];
     const wpnScale = heavyScaleWeapons.includes(build.weapon) ? 1.28 : 1.14;
     this.weaponMainMesh = buildWeaponMesh3D(build.weapon, elem.color, build.colors.glow);
+    this.weaponScale = wpnScale;
+    // Tip anchor: locate the farthest point along the weapon's build axis (+Y) before rotating,
+    // so slash ribbons & sparks trail from the actual blade/head tip instead of the hand.
+    this.weaponMainMesh.updateMatrixWorld(true);
+    const tipBox = new THREE.Box3().setFromObject(this.weaponMainMesh);
+    const tipY = Math.max(0.2, tipBox.max.y);
+    this.weaponTipAnchor = new THREE.Object3D();
+    this.weaponTipAnchor.position.set(0, tipY * 0.94, 0);
+    this.weaponMainMesh.add(this.weaponTipAnchor);
     this.weaponMainMesh.rotation.x = Math.PI * 0.5;
     this.weaponMainMesh.scale.setScalar(wpnScale);
     if (build.weapon === 'sudarshana_chakram') {
@@ -1970,7 +1994,8 @@ export class FighterModel3D {
   private spawnSlashRibbon(swing: number, facing: 1 | -1): void {
     if (!this.weaponMainMesh) return;
     const worldPos = new THREE.Vector3();
-    this.weaponMainMesh.getWorldPosition(worldPos);
+    const source = this.weaponTipAnchor ?? this.weaponMainMesh;
+    source.getWorldPosition(worldPos);
     const localPos = this.group.worldToLocal(worldPos.clone());
     const length = 0.7 + swing * 0.9;
     const points = [
@@ -1999,7 +2024,8 @@ export class FighterModel3D {
   private spawnImpactSparks(count: number, color: string): void {
     if (!this.weaponMainMesh) return;
     const worldPos = new THREE.Vector3();
-    this.weaponMainMesh.getWorldPosition(worldPos);
+    const source = this.weaponTipAnchor ?? this.weaponMainMesh;
+    source.getWorldPosition(worldPos);
     const localPos = this.group.worldToLocal(worldPos.clone());
     const sparkMat = new THREE.MeshBasicMaterial({
       color,
@@ -2137,6 +2163,10 @@ export class FighterModel3D {
     let hipLX = 0.66;
     let hipLZ = 0.17;
     let kneeLX = 0.68;
+
+    // Body mechanics for weighty attacks: hip yaw + root lunge (forward drive)
+    let pelvisYaw = 0;   // hips fire first, torso whips after (applied to pelvis.rotation.y)
+    let rootLungeX = 0;  // local +X forward shift toward facing for lunges/drive
 
     let shRX = -0.82;
     let shRZ = -0.14;
@@ -2285,19 +2315,20 @@ export class FighterModel3D {
       let phase = 'none';
       if (attackPhase === 'windup') {
         phase = 'windup';
-        phaseProg = Math.max(0, Math.min(1, attackProgress / 0.25));
+        phaseProg = Math.max(0, Math.min(1, attackProgress / 0.3));
       } else if (attackPhase === 'active') {
         phase = 'active';
-        phaseProg = Math.max(0, Math.min(1, (attackProgress - 0.3) / 0.7));
+        phaseProg = Math.max(0, Math.min(1, (attackProgress - 0.3) / 0.4));
       } else if (attackPhase === 'recovery') {
         phase = 'recovery';
-        phaseProg = 1;
+        phaseProg = Math.max(0, Math.min(1, (attackProgress - 0.7) / 0.3));
       }
-      const p = phaseProg;             // 0..1 within current phase
       const isW = phase === 'windup';  // winding up
       const isA = phase === 'active';  // striking
+      // Eased phase timing: slow loaded windup, explosive strike, soft settle recovery.
+      const p = isW ? easeInQuad(phaseProg) : isA ? easeOutCubic(phaseProg) : smoothstep(phaseProg);
       const swing = Math.sin(p * Math.PI);   // 0 -> 1 -> 0 across a phase
-      const easeOut = 1 - (1 - p) * (1 - p); // fast finish
+      const easeOut = easeOutCubic(p);       // fast finish
 
       // Slash ribbons + impact sparks: spawn on active entry + periodically during active strikes
       if (isA && phaseChanged) {
@@ -2805,22 +2836,80 @@ export class FighterModel3D {
         }
       }
       // -----------------------------------------------------------------------
+      // Shared weighty body mechanics — hip drive, root lunge & variant shaping.
+      // Hips lead the swing (pelvis yaw), torso whips after, weight drives the
+      // root forward on the strike and settles on the recovery.
+      // -----------------------------------------------------------------------
+      {
+        const heavyW = isHeavyWpn || wpn === 'tower_shield' || wpn === 'grappling_chain';
+        const lightW = isDualWpn || wpn === 'urumi_whip';
+        const yawAmp = heavyW ? 0.5 : lightW ? 0.26 : 0.38;
+        const lungeAmp = heavyW ? 0.26 : lightW ? 0.4 : 0.32;
+        const easeIn = p * p;
+        const easeFinish = 1 - (1 - p) * (1 - p);
+
+        if (isW) {
+          pelvisYaw -= yawAmp * easeIn;          // coil hips away from the strike
+          rootLungeX -= lungeAmp * 0.35 * easeIn; // sink weight onto the back foot
+          pelvisY -= 0.06 * easeIn;               // load the legs
+        } else if (isA) {
+          pelvisYaw += yawAmp * (2 * easeFinish - 1); // explode hips through the swing
+          rootLungeX += lungeAmp * easeFinish;        // drive the root forward into the hit
+          pelvisY -= 0.05 * swing;                    // drop into the strike
+        } else {
+          const settle = 1 - easeFinish;
+          pelvisYaw += yawAmp * settle;               // unwind back to neutral
+          rootLungeX += lungeAmp * 0.5 * settle;      // recover stance
+        }
+
+        // Attack-variant shaping on top of the base swing
+        if (attackVariant === 'low_sweep') {
+          pelvisY -= 0.16 * swing;                    // drop low through the sweep
+          pelvisYaw *= 1.15;
+        } else if (attackVariant === 'up_antier') {
+          pelvisY += 0.14 * swing;                    // rise with the rising slash
+        } else if (attackVariant === 'forward_lunge') {
+          rootLungeX += (isA ? 0.16 * easeFinish : 0); // extra forward drive
+        } else if (attackVariant === 'heavy_breaker') {
+          pelvisYaw *= 1.3;                           // widest hip rotation
+          pelvisY -= 0.08 * swing;
+        } else if (attackVariant === 'neutral_3') {
+          pelvisYaw *= 1.12;                          // finishing combo hit drives harder
+        }
+
+        // Variant limb shaping — makes combo swings / sweeps / lunges read differently.
+        const vs = swing; // 0..1..0 within the phase
+        if (attackVariant === 'neutral_2') {
+          shRX -= 0.34 * vs; shRZ -= 0.2 * vs; torsoX -= 0.12 * vs;  // higher diagonal arc
+        } else if (attackVariant === 'neutral_3') {
+          shRX += 0.22 * vs; torsoX += 0.16 * vs; torsoY += 0.2 * vs; // heavier finisher
+        } else if (attackVariant === 'low_sweep') {
+          shRX += 0.42 * vs; shRZ += 0.24 * vs; elRX += 0.2 * vs;      // low wide sweep
+        } else if (attackVariant === 'up_antier') {
+          shRX -= 0.5 * vs; shRZ -= 0.26 * vs;                         // rising anti-air slash
+        } else if (attackVariant === 'forward_lunge') {
+          elRX += 0.4 * vs; shRX -= 0.15 * vs;                         // extended thrust reach
+        } else if (attackVariant === 'heavy_breaker') {
+          shRX += 0.3 * vs; elRX += 0.2 * vs;                          // committed heavy
+        }
+      }
+      // -----------------------------------------------------------------------
       // Shared weapon-mesh transform (applied after the switch)
       // -----------------------------------------------------------------------
       if (this.weaponMainMesh) {
         this.weaponMainMesh.rotation.y = wSpinY;
         this.weaponMainMesh.rotation.z = wRotZ;
-        this.weaponMainMesh.rotation.x = wRotX;
+        this.weaponMainMesh.rotation.x = Math.PI * 0.5 + wRotX;
         this.weaponMainMesh.position.y = wBopY;
-        this.weaponMainMesh.scale.setScalar(wScale);
+        this.weaponMainMesh.scale.setScalar(this.weaponScale * wScale);
       }
       // Dual-wield: animate left-hand weapon mesh independently (opposed/mirrored to right)
       if (this.weaponOffMesh && (wpn === 'twin_daggers' || wpn === 'bagh_nakh')) {
         this.weaponOffMesh.rotation.y = -wSpinY * 0.75;
         this.weaponOffMesh.rotation.z = -wRotZ * 0.75;
-        this.weaponOffMesh.rotation.x = wRotX * 0.5;
+        this.weaponOffMesh.rotation.x = Math.PI * 0.5 + wRotX * 0.5;
         this.weaponOffMesh.position.y = wBopY * 0.6;
-        this.weaponOffMesh.scale.setScalar(wScale);
+        this.weaponOffMesh.scale.setScalar(this.weaponScale * wScale);
       }
     } else if (anim === 'special') {
       torsoY = Math.sin(animTime * 12) * 0.4;
@@ -2851,6 +2940,8 @@ export class FighterModel3D {
     }
 
     this.pelvis.position.y = pelvisY;
+    this.pelvis.rotation.y = pelvisYaw;
+    this.pelvis.position.x = rootLungeX * 0.35;  // partial root drive (hips follow torso)
     this.torsoPivot.rotation.set(torsoX, torsoY, 0);
     this.headPivot.rotation.set(headX, -torsoY * 0.72, 0);
 
@@ -2882,13 +2973,18 @@ export class FighterModel3D {
       // Wind-up: expand + pulse
       if (isWindup) {
         const wind = Math.min(1, attackProgress / 0.4);
-        this.weaponMainMesh.scale.setScalar(1 + wind * 0.4);
+        this.weaponMainMesh.scale.setScalar(this.weaponScale * (1 + wind * 0.4));
       } else {
-        this.weaponMainMesh.scale.setScalar(1);
+        this.weaponMainMesh.scale.setScalar(this.weaponScale);
       }
-    } else {
+    } else if (anim !== 'attack') {
+      // Reset to construction-time orientation + neutral scale when not attacking
+      // (during attacks, the per-weapon block already applied its own transform at the end)
       this.weaponMainMesh.rotation.z = 0;
-      this.weaponMainMesh.scale.setScalar(1);
+      this.weaponMainMesh.rotation.x = Math.PI * 0.5;
+      this.weaponMainMesh.rotation.y = 0;
+      this.weaponMainMesh.position.y = 0;
+      this.weaponMainMesh.scale.setScalar(this.weaponScale);
     }
 
     // Multi-segment physics-driven cloth cape / scarf flutter

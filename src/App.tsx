@@ -11,6 +11,7 @@ import { QuickFightScreen } from './screens/QuickFightScreen';
 import { ResultsScreen } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { TutorialScreen } from './screens/TutorialScreen';
+import { FirstRunGuide } from './components/FirstRunGuide';
 import {
   ArenaId,
   Difficulty,
@@ -27,9 +28,11 @@ import {
 import {
   clearAllLocalData,
   deleteSavedFighter,
+  hasSeenOnboarding,
   loadActiveFighter,
   loadSavedFighters,
   loadSettings,
+  markOnboardingSeen,
   recordDailyResult,
   saveActiveFighter,
   saveFightersList,
@@ -60,6 +63,11 @@ export const App: React.FC = () => {
 
   const [matchConfig, setMatchConfig] = useState<ActiveMatchConfig | null>(null);
   const [lastSummary, setLastSummary] = useState<MatchSummary | null>(null);
+
+  // First-run guide: only for brand-new players (challenge links jump straight into the flow)
+  const [showGuide, setShowGuide] = useState(
+    () => !readChallengeTokenFromUrl() && !hasSeenOnboarding()
+  );
 
   // Decode incoming challenge URL parameter once on mount
   useEffect(() => {
@@ -120,6 +128,22 @@ export const App: React.FC = () => {
   return (
     <div className="cf-app">
       <Analytics />
+
+      {showGuide && (
+        <FirstRunGuide
+          onFinish={(dest) => {
+            // Mark "seen" only once the user actually enters the game flow;
+            // skipping keeps the guide re-popping on the next reload.
+            if (dest !== 'menu') markOnboardingSeen();
+            setShowGuide(false);
+            audioEngine.unlock();
+            audioEngine.playUiClick();
+            if (settings.soundEnabled) audioEngine.startAmbient();
+            setScreen(dest);
+          }}
+        />
+      )}
+
       {screen === 'menu' && (
         <MainMenuScreen
           activeFighter={activeFighter}
@@ -262,6 +286,7 @@ export const App: React.FC = () => {
             setSavedFighters(freshFighters);
             setActiveFighter(freshFighters[0]);
             setSettings(freshSettings);
+            setShowGuide(true); // wiped onboarding flag → show the guide again
           }}
           onBack={() => setScreen('menu')}
         />
