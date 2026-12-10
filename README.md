@@ -112,8 +112,11 @@ Clicking **ATTACK** in the Forge preview immediately demonstrates the equipped w
 | **`L`** | Special 1 (`→`/`W` + `L` for Special 2, `S + L` for Special 3) |
 | **`Space`** | **AWAKEN** transformation (at 100% meter) |
 | **`Esc`** or **`P`** | Pause / Resume match |
+| **Campaign** | 6‑encounter ladder with locally persisted progress, boss phases (PHASE 2! with VAJRA SLAM signature), dual‑pattern CHAKRA ZONE announcements, victory screen (`YOU BROKE THE ASCENT`), defeat (`Retry Stage`), and a versioned save (`clashforge_campaign_v1`). Control hints use actual mapped keys (J/K/L/Space). Progress auto‑clears via Settings → Clear All. | Verified end‑to‑end via puppeteer |
 
 Responsive multi-touch on-screen buttons are also included automatically on touch devices (configurable under **Settings**).
+
+**Character Art Upgrade (v2):** All 8 fighter roles have been converted from disjoint rigid meshes to a single continuous SkinnedMesh with 10 mirrored bones sharing the existing joint hierarchy. Dual‑weight blend zones at elbows/knees/waist/shoulders provide smooth joint deformation during attacks, hit‑stop, and dash. All 14 animation phases, hit‑stop, dash, awaken VFX remain identical. New module `src/game3d/SkinnedBody.ts`; `FighterModel3D.updatePose` now copies joint→bone transforms each frame. Build‑verified (`npm run build`); after‑screenshots confirm all roles render in forge/idle/attack/battle.
 
 ---
 

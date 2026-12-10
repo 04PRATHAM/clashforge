@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Check,
+  ChevronRight,
   CreditCard,
   Hammer,
   Home,
@@ -16,20 +17,41 @@ import { ROLES } from '../data/roles';
 import { WEAPONS } from '../data/weapons';
 import { MatchSummary } from '../types/game';
 
+export interface CampaignResultInfo {
+  stageIndex: number;
+  stageName: string;
+  nextStage?: {
+    index: number;
+    name: string;
+    opponentName: string;
+    opponentRoleLabel: string;
+    opponentWeaponLabel: string;
+  };
+  isFinalVictory: boolean;
+}
+
 interface Props {
   summary: MatchSummary;
+  campaign?: CampaignResultInfo;
   onRematch: () => void;
   onReturnForge: () => void;
   onChallengeFriend: () => void;
   onMainMenu: () => void;
+  onCampaignRetry?: () => void;
+  onCampaignContinue?: () => void;
+  onCampaignLadder?: () => void;
 }
 
 export const ResultsScreen: React.FC<Props> = ({
   summary,
+  campaign,
   onRematch,
   onReturnForge,
   onChallengeFriend,
   onMainMenu,
+  onCampaignRetry,
+  onCampaignContinue,
+  onCampaignLadder,
 }) => {
   const [copiedReport, setCopiedReport] = useState(false);
   const [showCard, setShowCard] = useState(false);
@@ -53,6 +75,12 @@ export const ResultsScreen: React.FC<Props> = ({
     '',
     `WINNER: ${isDraw ? 'DRAW' : winnerBuild.name}`,
     `ARENA: ${ARENAS[summary.arena].name}`,
+    ...(campaign
+      ? [
+          `CAMPAIGN: STAGE ${campaign.stageIndex + 1} — ${campaign.stageName}`,
+          p1Won ? 'STAGE CLEARED!' : 'STAGE NOT CLEARED — TRY AGAIN',
+        ]
+      : []),
     `TIME: ${summary.durationSeconds} SECONDS`,
     `HIGHEST COMBO: ${Math.max(summary.p1HighestCombo, summary.p2HighestCombo)} HITS`,
     '',
@@ -84,11 +112,24 @@ export const ResultsScreen: React.FC<Props> = ({
     <div style={{ minHeight: '100vh', padding: '24px 16px' }}>
       <div className="cf-page" style={{ maxWidth: 920, display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div className="cf-panel cf-panel-gold" style={{ padding: 24, textAlign: 'center' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
             <Trophy size={22} color={p1Won ? '#ffd166' : '#ff1e56'} />
             <span className="cf-tag cf-tag-gold">
               {isDraw ? 'DRAW MATCH' : p1Won ? 'VICTORY!' : 'DEFEAT'}
             </span>
+            {campaign && (
+              <span
+                className="cf-tag"
+                style={{
+                  borderColor: campaign.isFinalVictory ? '#ffd166' : '#ff6b00',
+                  color: campaign.isFinalVictory ? '#ffd166' : '#ff6b00',
+                }}
+              >
+                {campaign.isFinalVictory
+                  ? 'CAMPAIGN CONQUERED'
+                  : `CAMPAIGN — STAGE ${campaign.stageIndex + 1}`}
+              </span>
+            )}
             {summary.isNewBest && (
               <span className="cf-tag" style={{ borderColor: '#06d6a0', color: '#06d6a0' }}>
                 NEW DAILY BEST TIME!
@@ -172,28 +213,81 @@ export const ResultsScreen: React.FC<Props> = ({
           </pre>
         </div>
 
+        {/* Campaign: next opponent preview on victory */}
+        {campaign && p1Won && !campaign.isFinalVictory && campaign.nextStage && (
+          <div className="cf-panel" style={{ padding: 18, borderColor: 'rgba(255,209,102,0.4)' }}>
+            <div className="cf-tag cf-tag-gold">NEXT OPPONENT — STAGE {campaign.nextStage.index + 1}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 8, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 200 }}>
+                <div style={{ fontWeight: 900, fontSize: '1.1rem', letterSpacing: '0.05em' }}>
+                  {campaign.nextStage.name}
+                </div>
+                <div style={{ color: '#ff1e56', fontWeight: 800, fontSize: '0.9rem' }}>
+                  {campaign.nextStage.opponentName}
+                </div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                  {campaign.nextStage.opponentRoleLabel} • {campaign.nextStage.opponentWeaponLabel}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Action Buttons */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
-          <button className="cf-btn cf-btn-gold" onClick={onRematch}>
-            <RotateCcw size={16} /> Rematch
-          </button>
-          <button className="cf-btn cf-btn-primary" onClick={onReturnForge}>
-            <Hammer size={16} /> Return to Forge
-          </button>
-          <button className="cf-btn" onClick={onChallengeFriend}>
-            <Share2 size={16} /> Challenge a Friend
-          </button>
-          <button className="cf-btn" onClick={handleShareReport}>
-            {copiedReport ? <Check size={16} /> : <Share2 size={16} />}
-            {copiedReport ? 'Report Copied!' : 'Share Battle Report'}
-          </button>
-          <button className="cf-btn" onClick={() => setShowCard(true)}>
-            <CreditCard size={16} /> Identity Card
-          </button>
-          <button className="cf-btn cf-btn-ghost" onClick={onMainMenu}>
-            <Home size={16} /> Main Menu
-          </button>
-        </div>
+        {campaign ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+            {p1Won && !campaign.isFinalVictory && onCampaignContinue && (
+              <button className="cf-btn cf-btn-gold" onClick={onCampaignContinue}>
+                <ChevronRight size={16} /> Continue — Stage {campaign.stageIndex + 2}
+              </button>
+            )}
+            {p1Won && campaign.isFinalVictory && onCampaignLadder && (
+              <button className="cf-btn cf-btn-gold" onClick={onCampaignLadder}>
+                <Trophy size={16} /> Campaign Conquered — View Ladder
+              </button>
+            )}
+            {!p1Won && onCampaignRetry && (
+              <button className="cf-btn cf-btn-gold" onClick={onCampaignRetry}>
+                <RotateCcw size={16} /> Retry Stage {campaign.stageIndex + 1}
+              </button>
+            )}
+            <button className="cf-btn cf-btn-primary" onClick={onReturnForge}>
+              <Hammer size={16} /> Return to Forge
+            </button>
+            <button className="cf-btn" onClick={handleShareReport}>
+              {copiedReport ? <Check size={16} /> : <Share2 size={16} />}
+              {copiedReport ? 'Report Copied!' : 'Share Battle Report'}
+            </button>
+            <button className="cf-btn" onClick={() => setShowCard(true)}>
+              <CreditCard size={16} /> Identity Card
+            </button>
+            <button className="cf-btn cf-btn-ghost" onClick={onMainMenu}>
+              <Home size={16} /> Main Menu
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+            <button className="cf-btn cf-btn-gold" onClick={onRematch}>
+              <RotateCcw size={16} /> Rematch
+            </button>
+            <button className="cf-btn cf-btn-primary" onClick={onReturnForge}>
+              <Hammer size={16} /> Return to Forge
+            </button>
+            <button className="cf-btn" onClick={onChallengeFriend}>
+              <Share2 size={16} /> Challenge a Friend
+            </button>
+            <button className="cf-btn" onClick={handleShareReport}>
+              {copiedReport ? <Check size={16} /> : <Share2 size={16} />}
+              {copiedReport ? 'Report Copied!' : 'Share Battle Report'}
+            </button>
+            <button className="cf-btn" onClick={() => setShowCard(true)}>
+              <CreditCard size={16} /> Identity Card
+            </button>
+            <button className="cf-btn cf-btn-ghost" onClick={onMainMenu}>
+              <Home size={16} /> Main Menu
+            </button>
+          </div>
+        )}
       </div>
 
       {showCard && (

@@ -60,7 +60,8 @@ export type ScreenId =
   | 'tutorial'
   | 'settings'
   | 'battle'
-  | 'results';
+  | 'results'
+  | 'campaign';
 
 export interface FighterStatsAllocation {
   vitality: number; // 0..10
@@ -252,7 +253,7 @@ export type AttackVariant =
 
 export interface MatchSummary {
   winnerSide: 'p1' | 'p2' | 'draw';
-  mode: 'quick' | 'daily' | 'challenge';
+  mode: 'quick' | 'daily' | 'challenge' | 'campaign';
   arena: ArenaId;
   difficulty: Difficulty;
   durationSeconds: number;
@@ -284,4 +285,46 @@ export interface DailyRiftRecord {
   bestTimeSeconds: number | null;
   attempts: number;
   victories: number;
+}
+
+/**
+ * Optional behavior overrides for the AI. Campaign encounters use this to give
+ * each opponent a distinct, readable personality without touching core combat.
+ * Everything here is scoped to the AIController instance it is passed to.
+ */
+export interface AITuning {
+  /** Seconds between AI decisions (overrides difficulty default). */
+  reactInterval?: number;
+  blockChance?: number;
+  dodgeChance?: number;
+  specialChance?: number;
+  /** 0..1 chance the AI prefers its heavy (guard-break) attack when in range. */
+  heavyBias?: number;
+  /** 0..1 chance to break off and re-position instead of pressing offense. */
+  strafeChance?: number;
+  /** 0..1 chance to enter a prolonged block stance (alternate defense). */
+  holdBlockChance?: number;
+  /** How long a held block lasts, seconds. */
+  holdBlockDuration?: number;
+  /** Extra pause after issuing an attack (creates committed counter windows). */
+  attackPause?: number;
+  /** Added/subtracted from preferred engagement range, px. */
+  preferredRangeBias?: number;
+  /** Dual-pattern fighters alternate between zone and rush every few seconds. */
+  pattern?: 'dual';
+}
+
+export interface CampaignBossRules {
+  /** HP fraction at which phase 2 triggers (e.g. 0.5). */
+  phase2Threshold: number;
+  /** Tuning swapped in when phase 2 triggers. */
+  phase2Tuning: AITuning;
+  /** Readable name of the signature move announced on phase change. */
+  signatureMoveName: string;
+}
+
+export interface CampaignMatchRules {
+  encounterId: string;
+  aiTuning?: AITuning;
+  boss?: CampaignBossRules;
 }

@@ -7,7 +7,61 @@ const KEYS = {
   SETTINGS: 'clashforge_settings_v1',
   DAILY_RECORDS: 'clashforge_daily_records_v1',
   ONBOARDING: 'clashforge_onboarding_v2', // v2: flag only set after completing the flow
+  CAMPAIGN: 'clashforge_campaign_v1', // v1: { version: 1, completedCount }
 };
+
+export interface CampaignSave {
+  version: 1;
+  /** Number of encounters cleared (0..6). Monotonic: never decreases. */
+  completedCount: number;
+}
+
+export const CAMPAIGN_TOTAL = 6;
+
+export function loadCampaignProgress(): CampaignSave {
+  try {
+    const raw = localStorage.getItem(KEYS.CAMPAIGN);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CampaignSave;
+      if (
+        parsed &&
+        parsed.version === 1 &&
+        typeof parsed.completedCount === 'number' &&
+        Number.isFinite(parsed.completedCount)
+      ) {
+        return {
+          version: 1,
+          completedCount: Math.max(0, Math.min(CAMPAIGN_TOTAL, Math.floor(parsed.completedCount))),
+        };
+      }
+      // obsolete or malformed schema → fresh start rather than crashing
+    }
+  } catch {
+    // storage unavailable/blocked → in-memory default
+  }
+  return { version: 1, completedCount: 0 };
+}
+
+export function saveCampaignProgress(progress: CampaignSave): void {
+  try {
+    localStorage.setItem(KEYS.CAMPAIGN, JSON.stringify(progress));
+  } catch {
+    // quota/blocked → progress not persisted, game still playable
+  }
+}
+
+/**
+ * Advance campaign progress after a confirmed victory on encounter `index`.
+ * Monotonic + idempotent: duplicate result events, retries, replays of
+ * already-cleared stages, and reloads can never skip or move progress back.
+ */
+export function advanceCampaignProgress(index: number): CampaignSave {
+  const current = loadCampaignProgress();
+  const next = Math.max(current.completedCount, Math.min(CAMPAIGN_TOTAL, index + 1));
+  const save: CampaignSave = { version: 1, completedCount: next };
+  saveCampaignProgress(save);
+  return save;
+}
 
 export function hasSeenOnboarding(): boolean {
   try {
@@ -182,6 +236,7 @@ export function clearAllLocalData(): void {
     localStorage.removeItem(KEYS.SETTINGS);
     localStorage.removeItem(KEYS.DAILY_RECORDS);
     localStorage.removeItem(KEYS.ONBOARDING);
+    localStorage.removeItem(KEYS.CAMPAIGN);
   } catch {
     // ignore
   }

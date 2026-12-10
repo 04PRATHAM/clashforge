@@ -11,6 +11,7 @@ import { HudSnapshot } from '../game/runtimeTypes';
 import { BattleRenderer3D } from '../game3d/BattleRenderer3D';
 import {
   ArenaId,
+  CampaignMatchRules,
   Difficulty,
   FighterBuild,
   GameSettings,
@@ -18,12 +19,16 @@ import {
 } from '../types/game';
 
 interface Props {
-  mode: 'quick' | 'daily' | 'challenge';
+  mode: 'quick' | 'daily' | 'challenge' | 'campaign';
   arenaId: ArenaId;
   difficulty: Difficulty;
   p1Build: FighterBuild;
   p2Build: FighterBuild;
   dailyDate?: string;
+  /** Campaign-only engine rules (AI personality + boss phases). */
+  campaignRules?: CampaignMatchRules;
+  /** Short pre-fight hint shown for the opening seconds of a campaign fight. */
+  campaignHint?: string;
   settings: GameSettings;
   onMatchEnd: (summary: MatchSummary) => void;
   onQuit: () => void;
@@ -36,6 +41,8 @@ export const BattleScreen: React.FC<Props> = ({
   p1Build,
   p2Build,
   dailyDate,
+  campaignRules,
+  campaignHint,
   settings,
   onMatchEnd,
   onQuit,
@@ -121,6 +128,7 @@ export const BattleScreen: React.FC<Props> = ({
         screenShake: settings.screenShake,
         dailyDate,
         headlessRender: renderer3d !== null,
+        campaign: campaignRules,
       },
       {
         onHudUpdate: (snap) => setHud(snap),
@@ -153,7 +161,16 @@ export const BattleScreen: React.FC<Props> = ({
       renderer3d?.dispose();
       engineRef.current = null;
     };
-  }, [mode, arenaId, difficulty, p1Build, p2Build, dailyDate, settings.screenShake, onMatchEnd]);
+  }, [mode, arenaId, difficulty, p1Build, p2Build, dailyDate, campaignRules, settings.screenShake, onMatchEnd]);
+
+  // Campaign pre-fight hint: visible for the opening seconds only
+  const [hintVisible, setHintVisible] = useState(false);
+  useEffect(() => {
+    if (!campaignHint) return;
+    setHintVisible(true);
+    const t = setTimeout(() => setHintVisible(false), 6500);
+    return () => clearTimeout(t);
+  }, [campaignHint]);
 
   const togglePause = () => {
     setPaused((prev) => {
@@ -473,6 +490,32 @@ export const BattleScreen: React.FC<Props> = ({
             }}
           >
             {hud.p2Combo} HIT COMBO!
+          </div>
+        )}
+
+        {hintVisible && campaignHint && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 96,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              maxWidth: 560,
+              padding: '9px 16px',
+              background: 'rgba(6, 9, 18, 0.9)',
+              border: '1px solid rgba(255, 209, 102, 0.55)',
+              borderRadius: 8,
+              color: '#ffe08a',
+              fontSize: '0.8rem',
+              fontWeight: 800,
+              letterSpacing: '0.04em',
+              textAlign: 'center',
+              boxShadow: '0 0 22px rgba(255, 209, 102, 0.22)',
+              pointerEvents: 'none',
+              zIndex: 12,
+            }}
+          >
+            {campaignHint}
           </div>
         )}
 

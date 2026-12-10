@@ -1,17 +1,26 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import { audioEngine } from './game/AudioEngine';
 import { BattleScreen } from './screens/BattleScreen';
+import { CampaignScreen } from './screens/CampaignScreen';
 import { ChallengeScreen } from './screens/ChallengeScreen';
 import { DailyRiftScreen } from './screens/DailyRiftScreen';
 import { ForgeScreen } from './screens/ForgeScreen';
 import { MainMenuScreen } from './screens/MainMenuScreen';
 import { MyFightersScreen } from './screens/MyFightersScreen';
 import { QuickFightScreen } from './screens/QuickFightScreen';
-import { ResultsScreen } from './screens/ResultsScreen';
+import { ResultsScreen, CampaignResultInfo } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { TutorialScreen } from './screens/TutorialScreen';
 import { FirstRunGuide } from './components/FirstRunGuide';
+import {
+  CAMPAIGN_ENCOUNTERS,
+  CampaignEncounter,
+  getCampaignEncounter,
+  getCampaignEncounterByIndex,
+} from './data/campaign';
+import { ROLES } from './data/roles';
+import { WEAPONS } from './data/weapons';
 import {
   ArenaId,
   Difficulty,
@@ -26,10 +35,12 @@ import {
   readChallengeTokenFromUrl,
 } from './utils/buildEncoder';
 import {
+  advanceCampaignProgress,
   clearAllLocalData,
   deleteSavedFighter,
   hasSeenOnboarding,
   loadActiveFighter,
+  loadCampaignProgress,
   loadSavedFighters,
   loadSettings,
   markOnboardingSeen,
@@ -41,12 +52,13 @@ import {
 } from './utils/storage';
 
 interface ActiveMatchConfig {
-  mode: 'quick' | 'daily' | 'challenge';
+  mode: 'quick' | 'daily' | 'challenge' | 'campaign';
   arenaId: ArenaId;
   difficulty: Difficulty;
   p1Build: FighterBuild;
   p2Build: FighterBuild;
   dailyDate?: string;
+  campaignEncounterId?: string;
 }
 
 export const App: React.FC = () => {
@@ -63,6 +75,11 @@ export const App: React.FC = () => {
 
   const [matchConfig, setMatchConfig] = useState<ActiveMatchConfig | null>(null);
   const [lastSummary, setLastSummary] = useState<MatchSummary | null>(null);
+
+  // Campaign: locally persisted ladder progress (selection lives in matchConfig)
+  const [campaignProgress, setCampaignProgress] = useState<number>(
+    () => loadCampaignProgress().completedCount
+  );
 
   // First-run guide: only for brand-new players (challenge links jump straight into the flow)
   const [showGuide, setShowGuide] = useState(
@@ -111,19 +128,87 @@ export const App: React.FC = () => {
     setScreen('battle');
   }, []);
 
-  const handleMatchEnd = useCallback((summary: MatchSummary) => {
-    let finalSummary = summary;
-    if (summary.mode === 'daily' && summary.dailyDate) {
-      const res = recordDailyResult(
-        summary.dailyDate,
-        summary.winnerSide === 'p1',
-        summary.durationSeconds
-      );
-      finalSummary = { ...summary, isNewBest: res.isNewBest };
-    }
-    setLastSummary(finalSummary);
-    setScreen('results');
-  }, []);
+  const startCampaignMatch = useCallback(
+    (encounter: CampaignEncounter) => {
+      startMatch({
+        mode: 'campaign',
+        arenaId: encounter.arenaId,
+        difficulty: encounter.difficulty,
+        p1Build: activeFighter,
+        p2Build: encounter.opponent,
+        campaignEncounterId: encounter.id,
+      });
+    },
+    [activeFighter, startMatch]
+  );
+
+  const handleMatchEnd = useCallback(
+    (summary: MatchSummary) => {
+      let finalSummary = summary;
+      if (summary.mode === 'daily' && summary.dailyDate) {
+        const res = recordDailyResult(
+          summary.dailyDate,
+          summary.winnerSide === 'p1',
+          summary.durationSeconds
+        );
+        finalSummary = { ...summary, isNewBest: res.isNewBest };
+      }
+      // Advance campaign only on a confirmed victory (idempotent, monotonic)
+      if (summary.mode === 'campaign' && summary.winnerSide === 'p1' && matchConfig?.campaignEncounterId) {
+        const enc = getCampaignEncounter(matchConfig.campaignEncounterId);
+        if (enc) {
+          const save = advanceCampaignProgress(enc.index);
+          setCampaignProgress(save.completedCount);
+        }
+      }
+      setLastSummary(finalSummary);
+      setScreen('results');
+    },
+    [matchConfig]
+  );
+
+  // Battle engine rules — memoized so the engine isn't recreated every render
+  const battleCampaignEncounter = useMemo(
+    () =>
+      matchConfig?.mode === 'campaign' && matchConfig.campaignEncounterId
+        ? getCampaignEncounter(matchConfig.campaignEncounterId)
+        : undefined,
+    [matchConfig]
+  );
+  const campaignRules = useMemo(
+    () =>
+      battleCampaignEncounter
+        ? {
+            encounterId: battleCampaignEncounter.id,
+            aiTuning: battleCampaignEncounter.aiTuning,
+            boss: battleCampaignEncounter.boss,
+          }
+        : undefined,
+    [battleCampaignEncounter]
+  );
+
+  // Results screen campaign context
+  const campaignResultInfo: CampaignResultInfo | undefined = useMemo(() => {
+    if (lastSummary?.mode !== 'campaign' || !matchConfig?.campaignEncounterId) return undefined;
+    const enc = getCampaignEncounter(matchConfig.campaignEncounterId);
+    if (!enc) return undefined;
+    const won = lastSummary.winnerSide === 'p1';
+    const next = won ? getCampaignEncounterByIndex(enc.index + 1) : undefined;
+    return {
+      stageIndex: enc.index,
+      stageName: enc.name,
+      isFinalVictory: won && enc.index === CAMPAIGN_ENCOUNTERS.length - 1,
+      nextStage: next
+        ? {
+            index: next.index,
+            name: next.name,
+            opponentName: next.opponent.name,
+            opponentRoleLabel: ROLES[next.opponent.role].name,
+            opponentWeaponLabel: WEAPONS[next.opponent.weapon].name,
+          }
+        : undefined,
+    };
+  }, [lastSummary, matchConfig]);
 
   return (
     <div className="cf-app">
@@ -286,9 +371,19 @@ export const App: React.FC = () => {
             setSavedFighters(freshFighters);
             setActiveFighter(freshFighters[0]);
             setSettings(freshSettings);
+            setCampaignProgress(loadCampaignProgress().completedCount);
             setShowGuide(true); // wiped onboarding flag → show the guide again
           }}
           onBack={() => setScreen('menu')}
+        />
+      )}
+
+      {screen === 'campaign' && (
+        <CampaignScreen
+          completedCount={campaignProgress}
+          onStartEncounter={startCampaignMatch}
+          onBack={() => setScreen('menu')}
+          onReturnForge={() => setScreen('forge')}
         />
       )}
 
@@ -300,6 +395,12 @@ export const App: React.FC = () => {
           p1Build={matchConfig.p1Build}
           p2Build={matchConfig.p2Build}
           dailyDate={matchConfig.dailyDate}
+          campaignRules={campaignRules}
+          campaignHint={
+            battleCampaignEncounter
+              ? battleCampaignEncounter.controlHint ?? battleCampaignEncounter.hint
+              : undefined
+          }
           settings={settings}
           onMatchEnd={handleMatchEnd}
           onQuit={() => setScreen('menu')}
@@ -309,6 +410,7 @@ export const App: React.FC = () => {
       {screen === 'results' && lastSummary && (
         <ResultsScreen
           summary={lastSummary}
+          campaign={campaignResultInfo}
           onRematch={() => {
             if (matchConfig) startMatch({ ...matchConfig });
           }}
@@ -319,6 +421,16 @@ export const App: React.FC = () => {
             setScreen('challenge');
           }}
           onMainMenu={() => setScreen('menu')}
+          onCampaignRetry={() => {
+            if (matchConfig) startMatch({ ...matchConfig });
+          }}
+          onCampaignContinue={() => {
+            if (!matchConfig?.campaignEncounterId) return;
+            const current = getCampaignEncounter(matchConfig.campaignEncounterId);
+            const next = current ? getCampaignEncounterByIndex(current.index + 1) : undefined;
+            if (next) startCampaignMatch(next);
+          }}
+          onCampaignLadder={() => setScreen('campaign')}
         />
       )}
     </div>

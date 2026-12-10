@@ -15,6 +15,7 @@ import {
   FaceMaskStyle,
 } from './CharacterTextures';
 import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARMOR, GOLD_FILIGREE } from './ReferenceArmor';
+import { buildSkinnedBody, SkinnedJoint, SkinnedPart } from './SkinnedBody';
 
 // ---- Attack motion easing helpers (weighty realistic timing) ----
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
@@ -725,6 +726,8 @@ export class FighterModel3D {
   private impactSparks: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; vx: number; vy: number; vz: number }> = [];
   private ribbonSpawnTimer = 0;
   private curAttackPhase: 'none' | 'windup' | 'active' | 'recovery' = 'none';
+  // Continuous skinned body: joint Groups -> mirrored Bones (assigned by buildSkinnedBody)
+  private syncSkinnedBones: () => void = () => {};
 
   private veinArmorMat!: THREE.MeshPhysicalMaterial;
   private clothMats: THREE.MeshPhysicalMaterial[] = [];
@@ -914,6 +917,11 @@ export class FighterModel3D {
     this.veinArmorMat = tunicMat;
     this.clothMats.push(trousersMat, obsidianMat, sashClothMat);
 
+    // Body segments destined for the single continuous skinned mesh (see SkinnedBody.ts)
+    const skinnedParts: SkinnedPart[] = [];
+    // Flexible joint-gap material (waist/elbow/knee sleeves)
+    const jointMat = isDuelistArchetype ? leatherMat : chainmailMat;
+
     // Ground Contact Shadow anchoring the fighter's feet to pedestal/stage floor
     const shadowMat = new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
@@ -1004,6 +1012,15 @@ export class FighterModel3D {
     this.torsoPivot.position.y = 0.14;
     this.pelvis.add(this.torsoPivot);
 
+    skinnedParts.push({
+      mesh: pelvisMesh,
+      material: obsidianMat,
+      joint: this.pelvis,
+      hingeY: 0.14, // torsoPivot hinge sits at pelvis-local y = 0.14
+      blendRadius: 0.18,
+      blendWith: this.torsoPivot,
+    });
+
     // Deliberate dark chainmail / leather undersuit gap at the waist hinge for clean articulation
     const waistMail = buildLoftedAnatomy(
       [
@@ -1011,9 +1028,17 @@ export class FighterModel3D {
         { y: 0.16, rx: 0.185 * s.torsoWidth, rzFront: 0.13, rzBack: 0.135, squareness: 0.18 },
       ],
       14,
-      isDuelistArchetype ? leatherMat : chainmailMat
+      jointMat
     );
     this.torsoPivot.add(waistMail);
+    skinnedParts.push({
+      mesh: waistMail,
+      material: jointMat,
+      joint: this.torsoPivot,
+      hingeY: 0, // waist hinge = torsoPivot origin
+      blendRadius: 0.16,
+      blendWith: this.pelvis,
+    });
 
     const chestMesh = buildLoftedAnatomy(
       [
@@ -1027,6 +1052,14 @@ export class FighterModel3D {
       tunicMat
     );
     this.torsoPivot.add(chestMesh);
+    skinnedParts.push({
+      mesh: chestMesh,
+      material: tunicMat,
+      joint: this.torsoPivot,
+      hingeY: 0, // spine hinge at the waist
+      blendRadius: 0.24,
+      blendWith: this.pelvis,
+    });
 
     // Matte Obsidian Chestplate Base + Glowing Molten Trim Border (for every warrior!)
     const breastShape = new THREE.Shape();
@@ -1382,6 +1415,15 @@ export class FighterModel3D {
     this.headPivot.position.y = torsoH + 0.09;
     this.torsoPivot.add(this.headPivot);
 
+    skinnedParts.push({
+      mesh: neck,
+      material: leatherMat,
+      joint: this.torsoPivot,
+      hingeY: torsoH + 0.09, // headPivot hinge
+      blendRadius: 0.2,
+      blendWith: this.headPivot,
+    });
+
     const headR = 0.2 * s.headScale;
     // Sculpted jaw -> cheekbones -> brow -> cranium (non-spherical human head!)
     const headMesh = buildLoftedAnatomy(
@@ -1592,6 +1634,15 @@ export class FighterModel3D {
       elbow.position.y = -0.48;
       shoulder.add(elbow);
 
+      skinnedParts.push({
+        mesh: upperArm,
+        material: tunicMat,
+        joint: shoulder,
+        hingeY: -0.48, // elbow hinge
+        blendRadius: 0.2,
+        blendWith: elbow,
+      });
+
       // Deliberate dark chainmail / leather undersuit joint sleeve at elbow crease
       const elbowJoint = buildLoftedAnatomy(
         [
@@ -1599,9 +1650,17 @@ export class FighterModel3D {
           { y: 0.06, rx: 0.072 * s.armThickness, rzFront: 0.075 * s.armThickness, rzBack: 0.075 * s.armThickness, squareness: 0.12 },
         ],
         10,
-        isDuelistArchetype ? leatherMat : chainmailMat
+        jointMat
       );
       elbow.add(elbowJoint);
+      skinnedParts.push({
+        mesh: elbowJoint,
+        material: jointMat,
+        joint: elbow,
+        hingeY: 0,
+        blendRadius: 0.15,
+        blendWith: shoulder,
+      });
 
       // Oversized Heavy Obsidian Forearm Gauntlet starting below elbow gap + Glowing Trim Cuff
       const foreArm = buildLoftedAnatomy(
@@ -1614,6 +1673,14 @@ export class FighterModel3D {
         obsidianMat
       );
       elbow.add(foreArm);
+      skinnedParts.push({
+        mesh: foreArm,
+        material: obsidianMat,
+        joint: elbow,
+        hingeY: 0, // elbow hinge (forearm top sits just below it)
+        blendRadius: 0.15,
+        blendWith: shoulder,
+      });
 
       const gauntletCuff = new THREE.Mesh(
         new THREE.TorusGeometry(0.098 * s.armThickness, 0.015, 6, 14),
@@ -1703,6 +1770,14 @@ export class FighterModel3D {
         trousersMat
       );
       hip.add(thigh);
+      skinnedParts.push({
+        mesh: thigh,
+        material: trousersMat,
+        joint: hip,
+        hingeY: 0, // hip hinge at the thigh top
+        blendRadius: 0.2,
+        blendWith: this.pelvis,
+      });
 
       const knee = new THREE.Group();
       knee.position.y = -legLen;
@@ -1715,9 +1790,17 @@ export class FighterModel3D {
           { y: 0.07, rx: 0.096 * s.legThickness, rzFront: 0.098 * s.legThickness, rzBack: 0.098 * s.legThickness, squareness: 0.14 },
         ],
         10,
-        isDuelistArchetype ? leatherMat : chainmailMat
+        jointMat
       );
       knee.add(kneeJoint);
+      skinnedParts.push({
+        mesh: kneeJoint,
+        material: jointMat,
+        joint: knee,
+        hingeY: 0,
+        blendRadius: 0.15,
+        blendWith: hip,
+      });
 
       // Floating Dark Obsidian Knee Cop inlaid with Thin Glowing Trim Edge
       const kShape = new THREE.Shape();
@@ -1746,6 +1829,14 @@ export class FighterModel3D {
         obsidianMat
       );
       knee.add(shin);
+      skinnedParts.push({
+        mesh: shin,
+        material: obsidianMat,
+        joint: knee,
+        hingeY: 0, // knee hinge (shin top sits just below it)
+        blendRadius: 0.15,
+        blendWith: hip,
+      });
 
       const greaveShape = new THREE.Shape();
       greaveShape.moveTo(-0.065 * s.legThickness, -0.1);
@@ -1843,6 +1934,23 @@ export class FighterModel3D {
     this.kneeL = lLeg.knee;
     this.hipR = rLeg.hip;
     this.kneeR = rLeg.knee;
+
+    // Fuse all rigid body segments into ONE continuous SkinnedMesh sharing a Bone
+    // hierarchy that mirrors the joint Groups (armor/head/hands/boots stay attached).
+    const jointRig: SkinnedJoint[] = [
+      { obj: this.pelvis },
+      { obj: this.torsoPivot, parent: this.pelvis },
+      { obj: this.headPivot, parent: this.torsoPivot },
+      { obj: this.shoulderR, parent: this.torsoPivot },
+      { obj: this.elbowR, parent: this.shoulderR },
+      { obj: this.shoulderL, parent: this.torsoPivot },
+      { obj: this.elbowL, parent: this.shoulderL },
+      { obj: this.hipR, parent: this.pelvis },
+      { obj: this.kneeR, parent: this.hipR },
+      { obj: this.hipL, parent: this.pelvis },
+      { obj: this.kneeL, parent: this.hipL },
+    ];
+    this.syncSkinnedBones = buildSkinnedBody(this.group, skinnedParts, jointRig).sync;
 
     // Radiant AWAKEN Halo & Chakra Ring
     this.awakenGroup = new THREE.Group();
@@ -3152,5 +3260,9 @@ export class FighterModel3D {
       const pulse = 1 + Math.sin(animTime * 9) * 0.04;
       this.blockShield.scale.set(pulse, pulse, 1);
     }
+
+    // Mirror the posed joint Groups onto the skinned body's bones (after ALL joint
+    // transforms for this frame are final).
+    this.syncSkinnedBones();
   }
 }

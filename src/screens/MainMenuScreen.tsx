@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BookOpen,
   ChevronRight,
+  Flag,
   Flame,
   Hammer,
   Settings,
@@ -174,6 +175,20 @@ export const MainMenuScreen: React.FC<Props> = ({
                 </span>
               </div>
               <ChevronRight size={18} color="#00f0ff" />
+            </button>
+
+            <button
+              className="cf-menu-blade"
+              style={{ padding: '14px 20px', borderLeft: '3px solid #ff6b00' }}
+              onClick={() => handleSelect('campaign')}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
+                <Flag size={19} color="#ff6b00" />
+                <span style={{ fontWeight: 900, fontSize: '0.92rem', letterSpacing: '0.08em' }}>
+                  CAMPAIGN
+                </span>
+              </div>
+              <ChevronRight size={17} color="#ff6b00" />
             </button>
 
             <button className="cf-menu-blade" onClick={() => handleSelect('daily_rift')}>

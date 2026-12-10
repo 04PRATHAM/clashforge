@@ -1,6 +1,6 @@
 import { ABILITIES } from '../data/abilities';
 import { WEAPONS } from '../data/weapons';
-import { ArenaDefinition, Difficulty } from '../types/game';
+import { AITuning, ArenaDefinition, Difficulty } from '../types/game';
 import { FighterRuntime, InputSnapshot, Projectile } from './runtimeTypes';
 
 type AIState =
@@ -15,14 +15,31 @@ type AIState =
 
 export class AIController {
   private difficulty: Difficulty;
+  private tuning: AITuning;
   private state: AIState = 'idle';
   private thinkTimer = 0;
   private blockTimer = 0;
   private desiredMoveDir: -1 | 0 | 1 = 0;
   private wantJump = false;
+  private attackPauseTimer = 0;
+  private patternTimer = 3.5;
+  private patternMode: 'zone' | 'rush' = 'zone';
+  private patternLabel = '';
 
-  constructor(difficulty: Difficulty) {
+  constructor(difficulty: Difficulty, tuning?: AITuning) {
     this.difficulty = difficulty;
+    this.tuning = tuning ?? {};
+  }
+
+  /** Campaign boss phase changes swap tuning mid-match. */
+  public setTuning(tuning?: AITuning): void {
+    this.tuning = tuning ?? {};
+    this.patternTimer = 2.0;
+  }
+
+  /** Readable dual-pattern stance label ('' when not dual-pattern). */
+  public getPatternLabel(): string {
+    return this.patternLabel;
   }
 
   public decide(
@@ -57,7 +74,9 @@ export class AIController {
       weapon.style === 'boomerang_disc' ||
       weapon.style === 'chain_pull';
 
-    const preferredRange = isRanged ? 330 : Math.max(58, weapon.reach * 0.82);
+    const t = this.tuning;
+    const preferredRange =
+      (isRanged ? 330 : Math.max(58, weapon.reach * 0.82)) + (t.preferredRangeBias ?? 0);
     const dx = player.x - ai.x;
     const dist = Math.abs(dx);
     const dy = player.y - ai.y;
@@ -65,13 +84,31 @@ export class AIController {
 
     // Reaction cadence based on difficulty (fair decision frequency, no stat cheats)
     const reactInterval =
-      this.difficulty === 'easy' ? 0.32 : this.difficulty === 'normal' ? 0.16 : 0.08;
+      t.reactInterval ??
+      (this.difficulty === 'easy' ? 0.32 : this.difficulty === 'normal' ? 0.16 : 0.08);
     const blockChance =
-      this.difficulty === 'easy' ? 0.18 : this.difficulty === 'normal' ? 0.48 : 0.78;
+      t.blockChance ??
+      (this.difficulty === 'easy' ? 0.18 : this.difficulty === 'normal' ? 0.48 : 0.78);
     const dodgeChance =
-      this.difficulty === 'easy' ? 0.12 : this.difficulty === 'normal' ? 0.38 : 0.68;
+      t.dodgeChance ??
+      (this.difficulty === 'easy' ? 0.12 : this.difficulty === 'normal' ? 0.38 : 0.68);
     const specialChance =
-      this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.45 : 0.72;
+      t.specialChance ??
+      (this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.45 : 0.72);
+
+    this.attackPauseTimer = Math.max(0, this.attackPauseTimer - dt);
+
+    // Dual-pattern stance alternation (readable label announced by the engine)
+    if (t.pattern === 'dual') {
+      this.patternTimer -= dt;
+      if (this.patternTimer <= 0) {
+        this.patternTimer = 3.5 + Math.random() * 1.5;
+        this.patternMode = this.patternMode === 'zone' ? 'rush' : 'zone';
+      }
+      this.patternLabel = this.patternMode === 'zone' ? 'CHAKRA ZONE' : 'WHEEL RUSH';
+    } else {
+      this.patternLabel = '';
+    }
 
     if (this.blockTimer > 0) {
       this.blockTimer = Math.max(0, this.blockTimer - dt);
@@ -100,7 +137,9 @@ export class AIController {
     }
 
     this.thinkTimer -= dt;
-    if (this.thinkTimer <= 0) {
+    // Deliberate block stances (campaign alternate-defense) hold until released
+    const holdingBlock = this.state === 'defend' && this.blockTimer > 0;
+    if (this.thinkTimer <= 0 && !holdingBlock) {
       this.thinkTimer = reactInterval * (0.8 + Math.random() * 0.4);
       this.wantJump = false;
 
@@ -137,7 +176,31 @@ export class AIController {
           .map((cd, idx) => ({ cd, idx, def: ABILITIES[ai.build.abilities[idx]] }))
           .filter((s) => s.cd <= 0);
 
-        if (readySpecials.length > 0 && Math.random() < specialChance && dist < 540) {
+        // Dual-pattern Maharathi: zone (ranged specials) vs rush (close pressure)
+        let effRange = preferredRange;
+        let effSpecial = specialChance;
+        if (t.pattern === 'dual') {
+          if (this.patternMode === 'zone') {
+            effRange += 140;
+            effSpecial = Math.max(effSpecial, 0.75);
+          } else {
+            effRange -= 40;
+          }
+        }
+
+        const wantsHoldBlock = t.holdBlockChance !== undefined && Math.random() < t.holdBlockChance;
+        const wantsStrafe = t.strafeChance !== undefined && Math.random() < t.strafeChance;
+
+        if (wantsHoldBlock) {
+          // Alternate defense: hold guard, then commit to a counter next tick
+          this.state = 'defend';
+          this.blockTimer = t.holdBlockDuration ?? 0.8;
+          this.desiredMoveDir = 0;
+        } else if (wantsStrafe && ai.grounded) {
+          // Break off and change distance (flank dance)
+          this.state = 'maintain_distance';
+          this.desiredMoveDir = dirToPlayer === 1 ? -1 : 1;
+        } else if (readySpecials.length > 0 && Math.random() < effSpecial && dist < 540) {
           this.state = 'special';
           const pick = readySpecials[Math.floor(Math.random() * readySpecials.length)];
           if (pick.idx === 0) snap.special1Pressed = true;
@@ -150,11 +213,14 @@ export class AIController {
           if (ai.dashCooldown <= 0 && Math.random() < 0.45) {
             snap.dashPressed = true;
           }
-        } else if (dist <= preferredRange + 28) {
+        } else if (dist <= effRange + 28) {
           this.state = 'attack';
           this.desiredMoveDir = dirToPlayer;
-          if (ai.attackCooldown <= 0) {
+          if (ai.attackCooldown <= 0 && this.attackPauseTimer <= 0) {
             if ((player.blocking || player.autoGuarding) && dist < 110 && Math.random() < (this.difficulty === 'hard' ? 0.65 : 0.35)) {
+              snap.heavyPressed = true;
+            } else if (t.heavyBias !== undefined && Math.random() < t.heavyBias) {
+              // Clearly telegraphed heavy swing (long windup = readable punish window)
               snap.heavyPressed = true;
             } else if (dist < 82 && Math.random() < 0.35) {
               snap.kickPressed = true;
@@ -162,6 +228,9 @@ export class AIController {
             } else {
               snap.attackPressed = true;
               if (Math.random() < 0.22) snap.crouchHeld = true;
+            }
+            if (snap.heavyPressed || snap.attackPressed || snap.kickPressed) {
+              this.attackPauseTimer = t.attackPause ?? 0;
             }
           }
         } else {
@@ -200,8 +269,14 @@ export class AIController {
       snap.jumpHeld = true; // utilize hover jets naturally
     }
 
-    // Continuous attack follow-up on hard/normal
-    if (this.state === 'attack' && dist <= preferredRange + 20 && ai.attackCooldown <= 0 && this.difficulty !== 'easy') {
+    // Continuous attack follow-up on hard/normal (respects committed-counter pauses)
+    if (
+      this.state === 'attack' &&
+      dist <= preferredRange + 20 &&
+      ai.attackCooldown <= 0 &&
+      this.attackPauseTimer <= 0 &&
+      this.difficulty !== 'easy'
+    ) {
       snap.attackPressed = true;
     }
 

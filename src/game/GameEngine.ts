@@ -7,6 +7,7 @@ import { WEAPONS } from '../data/weapons';
 import {
   ArenaDefinition,
   ArenaId,
+  CampaignMatchRules,
   DestructibleProp,
   Difficulty,
   FighterBuild,
@@ -51,7 +52,7 @@ export interface EngineCallbacks {
 }
 
 export interface EngineConfig {
-  mode: 'quick' | 'daily' | 'challenge' | 'training';
+  mode: 'quick' | 'daily' | 'challenge' | 'campaign' | 'training';
   arenaId: ArenaId;
   difficulty: Difficulty;
   p1Build: FighterBuild;
@@ -60,6 +61,8 @@ export interface EngineConfig {
   dailyDate?: string;
   trainingMode?: boolean;
   headlessRender?: boolean;
+  /** Campaign-only rules (AI personality, boss phases). Scoped to this match. */
+  campaign?: CampaignMatchRules;
 }
 
 const MATCH_DURATION = 90;
@@ -99,6 +102,8 @@ export class GameEngine {
   private camX = 600;
   private camY = 390;
   private camZoom = 1.12;
+  private bossPhase2Triggered = false;
+  private lastPatternLabel = '';
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig, callbacks: EngineCallbacks) {
     const context = canvas.getContext('2d');
@@ -111,7 +116,7 @@ export class GameEngine {
     this.props = this.arena.props.map((p) => ({ ...p }));
     this.p1 = this.createRuntime('p1', config.p1Build, 260, 1);
     this.p2 = this.createRuntime('p2', config.p2Build, this.arena.width - 260, -1);
-    this.ai = new AIController(config.difficulty);
+    this.ai = new AIController(config.difficulty, config.campaign?.aiTuning);
 
     if (config.trainingMode) {
       this.p1.ultimate = 100;
@@ -333,6 +338,8 @@ export class GameEngine {
     this.updateFighter(this.p1, this.p2, p1Snap, dt);
     this.updateFighter(this.p2, this.p1, p2Snap, dt);
 
+    this.updateCampaignRules();
+
     separateFighters(this.p1, this.p2, this.arena.width);
 
     this.updateProjectiles(dt);
@@ -367,6 +374,47 @@ export class GameEngine {
     if (this.hudThrottle >= 0.04) {
       this.hudThrottle = 0;
       this.pushHud();
+    }
+  }
+
+  /** Campaign-only rules: dual-pattern stance announcements + boss phase 2. */
+  private updateCampaignRules(): void {
+    const campaign = this.config.campaign;
+    if (!campaign) return;
+
+    // Dual-pattern stance changes announced so the player can read the switch
+    const label = this.ai.getPatternLabel();
+    if (label && label !== this.lastPatternLabel) {
+      this.lastPatternLabel = label;
+      this.effects.showAnnouncer(
+        label,
+        label === 'CHAKRA ZONE' ? 'RANGED PRESSURE' : 'CLOSE RUSH',
+        label === 'CHAKRA ZONE' ? '#c77dff' : '#ffd166',
+        1.3
+      );
+    }
+
+    // Boss phase 2: triggers once when HP crosses the threshold
+    const boss = campaign.boss;
+    if (
+      boss &&
+      !this.bossPhase2Triggered &&
+      !this.matchEnded &&
+      this.p2.hp <= this.p2.stats.maxHp * boss.phase2Threshold
+    ) {
+      this.bossPhase2Triggered = true;
+      this.ai.setTuning(boss.phase2Tuning);
+      // Keep the Awaken visual + damage boost active for the rest of the phase
+      this.p2.awakeningTimer = Math.max(this.timeRemaining + 10, 20);
+      this.effects.showAnnouncer(
+        'PHASE 2!',
+        `${this.p2.build.name} AWAKENS — ${boss.signatureMoveName}!`,
+        '#ff1e56',
+        2.4
+      );
+      this.effects.triggerFlash('#ff1e56', 0.35);
+      this.effects.triggerShake(14, 0.4, this.config.screenShake);
+      audioEngine.playExplosion();
     }
   }
 
@@ -590,6 +638,16 @@ export class GameEngine {
       } else if (snap.special3Pressed && f.abilityCooldowns[2] <= 0) {
         this.startAbility(f, opp, 2);
       } else if (snap.heavyPressed && f.attackCooldown <= 0) {
+        // Boss signature move: readable warning during the long heavy windup
+        if (
+          f === this.p2 &&
+          this.config.campaign?.boss &&
+          this.bossPhase2Triggered &&
+          f.attackPhase === 'none'
+        ) {
+          const sig = this.config.campaign.boss.signatureMoveName;
+          this.effects.showAnnouncer(sig, 'INCOMING!', '#ff6b00', 1.1);
+        }
         this.startDirectionalAttack(f, snap, 'heavy');
       } else if (snap.kickPressed && f.attackCooldown <= 0) {
         this.startDirectionalAttack(f, snap, 'kick');
