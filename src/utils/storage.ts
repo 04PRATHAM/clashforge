@@ -1,5 +1,52 @@
+import { ABILITIES } from '../data/abilities';
+import { CAMPAIGN_ENCOUNTERS } from '../data/campaign';
+import { ELEMENTS } from '../data/elements';
 import { STARTER_PRESETS } from '../data/presets';
+import { ROLES } from '../data/roles';
+import { WEAPONS } from '../data/weapons';
 import { DailyRiftRecord, FighterBuild, GameSettings } from '../types/game';
+
+const VALID_AURAS = new Set([
+  'cyber_circuit',
+  'chakra_mandala',
+  'ember_flare',
+  'lightning_halo',
+  'void_rift',
+  'frost_mist',
+]);
+const VALID_CAPES = new Set(['none', 'cyber_scarf', 'royal_cape', 'energy_wings']);
+
+function isValidFighterBuild(f: unknown): f is FighterBuild {
+  if (!f || typeof f !== 'object') return false;
+  const b = f as Partial<FighterBuild>;
+  return (
+    typeof b.id === 'string' &&
+    typeof b.name === 'string' &&
+    b.name.length > 0 &&
+    typeof b.role === 'string' &&
+    b.role in ROLES &&
+    typeof b.weapon === 'string' &&
+    b.weapon in WEAPONS &&
+    typeof b.element === 'string' &&
+    b.element in ELEMENTS &&
+    Array.isArray(b.abilities) &&
+    b.abilities.length === 3 &&
+    b.abilities.every((a) => typeof a === 'string' && a in ABILITIES) &&
+    !!b.stats &&
+    typeof b.stats.vitality === 'number' &&
+    typeof b.stats.agility === 'number' &&
+    typeof b.stats.power === 'number' &&
+    !!b.colors &&
+    typeof b.colors.primary === 'string' &&
+    typeof b.colors.secondary === 'string' &&
+    typeof b.colors.glow === 'string' &&
+    typeof b.colors.visor === 'string' &&
+    typeof b.aura === 'string' &&
+    VALID_AURAS.has(b.aura) &&
+    typeof b.cape === 'string' &&
+    VALID_CAPES.has(b.cape)
+  );
+}
 
 const KEYS = {
   FIGHTERS: 'clashforge_fighters_v1',
@@ -8,15 +55,16 @@ const KEYS = {
   DAILY_RECORDS: 'clashforge_daily_records_v1',
   ONBOARDING: 'clashforge_onboarding_v2', // v2: flag only set after completing the flow
   CAMPAIGN: 'clashforge_campaign_v1', // v1: { version: 1, completedCount }
+  DAILY_LEADERBOARD: 'clashforge_daily_leaderboard_v1',
 };
 
 export interface CampaignSave {
   version: 1;
-  /** Number of encounters cleared (0..6). Monotonic: never decreases. */
+  /** Number of encounters cleared (0..CAMPAIGN_TOTAL). Monotonic: never decreases. */
   completedCount: number;
 }
 
-export const CAMPAIGN_TOTAL = 6;
+export const CAMPAIGN_TOTAL = CAMPAIGN_ENCOUNTERS.length;
 
 export function loadCampaignProgress(): CampaignSave {
   try {
@@ -85,6 +133,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   defaultDifficulty: 'normal',
   touchControls: 'auto',
   screenShake: true,
+  inkOutline: false,
 };
 
 export function loadSavedFighters(): FighterBuild[] {
@@ -96,8 +145,9 @@ export function loadSavedFighters(): FighterBuild[] {
       return seeded;
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed;
+    if (Array.isArray(parsed)) {
+      const valid = parsed.filter(isValidFighterBuild);
+      if (valid.length > 0) return valid;
     }
   } catch {
     // ignore storage errors
@@ -139,8 +189,8 @@ export function loadActiveFighter(): FighterBuild {
   try {
     const raw = localStorage.getItem(KEYS.ACTIVE_FIGHTER);
     if (raw) {
-      const parsed = JSON.parse(raw) as FighterBuild;
-      if (parsed && parsed.name && parsed.role && parsed.weapon) {
+      const parsed = JSON.parse(raw);
+      if (isValidFighterBuild(parsed)) {
         return parsed;
       }
     }
@@ -237,7 +287,37 @@ export function clearAllLocalData(): void {
     localStorage.removeItem(KEYS.DAILY_RECORDS);
     localStorage.removeItem(KEYS.ONBOARDING);
     localStorage.removeItem(KEYS.CAMPAIGN);
+    localStorage.removeItem(KEYS.DAILY_LEADERBOARD);
   } catch {
     // ignore
+  }
+}
+
+/** URL-safe base64 encoding of a daily rift record. */
+export function encodeDailyLeaderboard(record: DailyRiftRecord): string {
+  const payload = JSON.stringify(record);
+  return btoa(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Decode a daily rift record from a URL-safe base64 string. */
+export function decodeDailyLeaderboard(encoded: string): DailyRiftRecord | null {
+  try {
+    const clean = encoded.trim();
+    if (!clean) return null;
+    const padded = clean.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((clean.length + 3) % 4);
+    const payload = atob(padded);
+    const parsed = JSON.parse(payload) as Partial<DailyRiftRecord>;
+    if (
+      !parsed ||
+      typeof parsed.date !== 'string' ||
+      typeof parsed.attempts !== 'number' ||
+      typeof parsed.victories !== 'number' ||
+      (parsed.bestTimeSeconds !== null && typeof parsed.bestTimeSeconds !== 'number')
+    ) {
+      return null;
+    }
+    return parsed as DailyRiftRecord;
+  } catch {
+    return null;
   }
 }

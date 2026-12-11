@@ -30,6 +30,7 @@ export const WeaponShowcaseCanvas: React.FC<Props> = ({
     if (use3d) {
       let renderer: THREE.WebGLRenderer | null = null;
       let envTexture: THREE.Texture | null = null;
+      let scene: THREE.Scene | null = null;
       let rafId = 0;
       try {
         renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
@@ -38,7 +39,7 @@ export const WeaponShowcaseCanvas: React.FC<Props> = ({
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.15;
 
-        const scene = new THREE.Scene();
+        scene = new THREE.Scene();
         const pmremGenerator = new THREE.PMREMGenerator(renderer);
         envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
         scene.environment = envTexture;
@@ -80,17 +81,37 @@ export const WeaponShowcaseCanvas: React.FC<Props> = ({
         const draw = (now: number) => {
           const t = (now - start) / 1000;
           pivot.rotation.y = t * 0.95;
-          renderer?.render(scene, camera);
+          renderer?.render(scene!, camera);
           rafId = requestAnimationFrame(draw);
         };
         rafId = requestAnimationFrame(draw);
 
+        const cleanupScene = () => {
+          scene?.traverse((obj) => {
+            if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+              obj.geometry.dispose();
+              const mat = obj.material;
+              if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+              else mat.dispose();
+            }
+          });
+        };
+
         return () => {
           cancelAnimationFrame(rafId);
+          cleanupScene();
           envTexture?.dispose();
           renderer?.dispose();
         };
       } catch {
+        scene?.traverse((obj) => {
+          if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+            obj.geometry.dispose();
+            const mat = obj.material;
+            if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+            else mat.dispose();
+          }
+        });
         envTexture?.dispose();
         renderer?.dispose();
       }

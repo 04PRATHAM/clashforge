@@ -63,6 +63,7 @@ export interface FighterRuntime {
   comboDealtTimer: number;
   highestCombo: number;
   damageDealt: number;
+  lastHitTimer: number;
 
   // Elemental status effects
   burnTimer: number;
@@ -156,6 +157,7 @@ export interface HudSnapshot {
   p1Ult: number;
   p1Awakening: number;
   p1Combo: number;
+  p1HighestCombo: number;
   p1Cooldowns: [number, number, number];
   p1Statuses: string[];
   p2Hp: number;
@@ -163,7 +165,10 @@ export interface HudSnapshot {
   p2Ult: number;
   p2Awakening: number;
   p2Combo: number;
+  p2HighestCombo: number;
   p2Cooldowns: [number, number, number];
   p2Statuses: string[];
   koBanner: string | null;
+  p1LastHit: number;
+  p2LastHit: number;
 }

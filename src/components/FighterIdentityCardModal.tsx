@@ -185,7 +185,7 @@ export const FighterIdentityCardModal: React.FC<Props> = ({ fighter, onClose }) 
       }}
     >
       <div
-        className="cf-panel"
+        className="cf-panel cf-modal-card"
         style={{
           width: '100%',
           maxWidth: 480,
@@ -193,7 +193,7 @@ export const FighterIdentityCardModal: React.FC<Props> = ({ fighter, onClose }) 
           borderColor: elem.color,
           boxShadow: `0 0 36px ${elem.color}33`,
           position: 'relative',
-          maxHeight: '94vh',
+          maxHeight: '94dvh',
           overflowY: 'auto',
         }}
       >

@@ -66,13 +66,15 @@ export const FirstRunGuide: React.FC<Props> = ({ onFinish }) => {
       }}
     >
       <div
-        className="cf-panel"
+        className="cf-panel cf-modal-card"
         style={{
           width: '100%',
           maxWidth: 460,
           padding: '26px 26px 22px',
           position: 'relative',
           textAlign: 'center',
+          maxHeight: '94dvh',
+          overflowY: 'auto',
         }}
       >
         {/* Progress dots */}

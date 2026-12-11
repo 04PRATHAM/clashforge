@@ -80,6 +80,7 @@ export class EffectsManager {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = speed * (0.35 + Math.random() * 0.75);
+      const life = 0.25 + Math.random() * 0.35;
       this.particles.push({
         x,
         y,
@@ -88,8 +89,8 @@ export class EffectsManager {
         size: size * (0.6 + Math.random() * 0.8),
         color,
         alpha: 1,
-        life: 0.25 + Math.random() * 0.35,
-        maxLife: 0.6,
+        life,
+        maxLife: life,
         gravity: 420,
         shape: i % 3 === 0 ? 'spark' : 'circle',
       });
@@ -195,7 +196,7 @@ export class EffectsManager {
         continue;
       }
       t.y += t.vy * dt;
-      t.vy *= 0.95;
+      t.vy *= Math.pow(0.05, dt);
     }
 
     for (let i = this.slashes.length - 1; i >= 0; i--) {

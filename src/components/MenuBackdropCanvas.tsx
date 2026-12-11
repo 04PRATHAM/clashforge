@@ -29,7 +29,19 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
     let renderer: THREE.WebGLRenderer | null = null;
     let composer: EffectComposer | null = null;
     let envTexture: THREE.Texture | null = null;
+    let scene: THREE.Scene | null = null;
     let rafId = 0;
+
+    const cleanupScene = () => {
+      scene?.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+          obj.geometry.dispose();
+          const mat = obj.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+          else mat.dispose();
+        }
+      });
+    };
 
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -40,7 +52,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 0.86;
 
-      const scene = new THREE.Scene();
+      scene = new THREE.Scene();
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
       scene.environment = envTexture;
@@ -104,11 +116,13 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
 
       return () => {
         cancelAnimationFrame(rafId);
+        cleanupScene();
         envTexture?.dispose();
         composer?.dispose();
         renderer?.dispose();
       };
     } catch {
+      cleanupScene();
       envTexture?.dispose();
       composer?.dispose();
       renderer?.dispose();

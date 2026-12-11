@@ -36,7 +36,7 @@ export class BattleRenderer3D {
   private camCurY = 3.2;
   private camCurZ = 15.5;
 
-  constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build'] }, viewport: { w: number; h: number } = { w: 1200, h: 675 }) {
+  constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build']; inkOutline?: boolean }, viewport: { w: number; h: number } = { w: 1200, h: 675 }) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(viewport.w, viewport.h, false);
@@ -64,8 +64,8 @@ export class BattleRenderer3D {
     this.rendererSize = { w: viewport.w, h: viewport.h };
 
     this.arena3d = new ArenaScene3D(this.scene, snap.arena);
-    this.p1Model = new FighterModel3D(snap.p1Build);
-    this.p2Model = new FighterModel3D(snap.p2Build);
+    this.p1Model = new FighterModel3D(snap.p1Build, { inkOutline: snap.inkOutline });
+    this.p2Model = new FighterModel3D(snap.p2Build, { inkOutline: snap.inkOutline });
     this.scene.add(this.p1Model.group, this.p2Model.group);
 
     // Tight Selective Post-Processing Bloom (high threshold 1.25 so only crisp cores glow)
@@ -305,9 +305,12 @@ export class BattleRenderer3D {
         }
         const pts = p.trail.map((pt) => new THREE.Vector3(toWorldX(pt.x, arena.width), toWorldY(pt.y, arena.groundY), 0.05));
         if (pts.length > 1) {
+          const prevGeo = trail.geometry;
           const geo = new THREE.BufferGeometry().setFromPoints(pts);
           (trail.material as THREE.LineBasicMaterial).color.set(p.color);
           trail.geometry = geo;
+          prevGeo.dispose();
+          trail.visible = true;
         } else {
           trail.visible = false;
         }
@@ -356,27 +359,24 @@ export class BattleRenderer3D {
         }
         if (!line) continue;
         const data = (line as any).userData as { links: THREE.Mesh[]; hook: THREE.Mesh; linkCount: number; dist: number };
-        // Rebuild links if distance changed significantly
-        if (Math.abs(data.dist - dist) > 0.5) {
-          const linkCount = Math.max(6, Math.floor(dist * 6));
-          if (linkCount !== data.linkCount) {
-            // Simple: just rescale existing layout; keep link count stable for perf
-          }
-          data.dist = dist;
-        }
-        // Position chain along origin->dest
+        data.dist = dist;
+        // Position chain along origin->dest and stretch links evenly along the live span
         line.position.copy(origin);
         line.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
         data.hook.position.set(dist, 0, 0);
-        for (const link of data.links) {
-          link.visible = dist > 1;
+        const visible = dist > 0.2;
+        for (let idx = 0; idx < data.links.length; idx++) {
+          const link = data.links[idx];
+          link.position.set((idx / Math.max(1, data.links.length)) * dist, 0, 0);
+          link.visible = visible;
         }
-        data.hook.visible = dist > 1;
+        data.hook.visible = visible;
       }
     }
     for (const [id, mesh] of this.projMeshes.entries()) {
       if (!activeProjIds.has(id)) {
         this.scene.remove(mesh);
+        this.disposeObject3D(mesh);
         this.projMeshes.delete(id);
         // Dispose chakram light-trail ribbon
         const trail = this.chakramTrails.get(id);
@@ -414,39 +414,41 @@ export class BattleRenderer3D {
       activeZoneIds.add(z.id);
       let mesh = this.zoneMeshes.get(z.id);
       if (!mesh) {
-        const baseMat = new THREE.MeshBasicMaterial({
-          color: new THREE.Color(z.color),
-          transparent: true,
-          side: THREE.DoubleSide,
-        });
         if (z.kind === 'gravity_well') {
           // Chakra Domain mandala wheel behind the warrior: outer + inner rings
           const grp = new THREE.Group();
           const outer = new THREE.Mesh(
             new THREE.RingGeometry(z.radius * WORLD_SCALE * 0.92, z.radius * WORLD_SCALE * 1.0, 16),
-            new THREE.MeshBasicMaterial({ ...baseMat, opacity: 0.5 })
+            new THREE.MeshBasicMaterial({ color: z.color, transparent: true, side: THREE.DoubleSide, opacity: 0.5 })
           );
           outer.rotation.x = -Math.PI * 0.5;
           const inner = new THREE.Mesh(
             new THREE.RingGeometry(z.radius * WORLD_SCALE * 0.5, z.radius * WORLD_SCALE * 0.62, 12),
-            new THREE.MeshBasicMaterial({ ...baseMat, opacity: 0.7 })
+            new THREE.MeshBasicMaterial({ color: z.color, transparent: true, side: THREE.DoubleSide, opacity: 0.7 })
           );
           inner.rotation.x = -Math.PI * 0.5;
           const core = new THREE.Mesh(
             new THREE.RingGeometry(0, z.radius * WORLD_SCALE * 0.18, 10),
-            new THREE.MeshBasicMaterial({ ...baseMat, opacity: 0.45 })
+            new THREE.MeshBasicMaterial({ color: z.color, transparent: true, side: THREE.DoubleSide, opacity: 0.45 })
           );
           core.rotation.x = -Math.PI * 0.5;
           grp.add(outer, inner, core);
           mesh = grp;
           (mesh as THREE.Group).userData = { outer, inner, core };
         } else {
-          mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 1.4, 6, 10), baseMat);
+          mesh = new THREE.Mesh(
+            new THREE.CapsuleGeometry(0.45, 1.4, 6, 10),
+            new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.55 })
+          );
         }
         this.scene.add(mesh);
         this.zoneMeshes.set(z.id, mesh);
       }
-      mesh.position.set(toWorldX(z.x, arena.width), toWorldY(z.y, arena.groundY), z.kind === 'gravity_well' ? -0.85 : 0);
+      mesh.position.set(
+        toWorldX(z.x, arena.width),
+        toWorldY(z.y, arena.groundY) + (z.kind === 'maya_clone' ? 0.35 : 0),
+        z.kind === 'gravity_well' ? -0.85 : 0
+      );
       if (z.kind === 'gravity_well') {
         const grp = mesh as THREE.Group;
         const { outer, inner, core } = grp.userData as { outer: THREE.Mesh; inner: THREE.Mesh; core: THREE.Mesh };
@@ -463,6 +465,7 @@ export class BattleRenderer3D {
     for (const [id, mesh] of this.zoneMeshes.entries()) {
       if (!activeZoneIds.has(id)) {
         this.scene.remove(mesh);
+        this.disposeObject3D(mesh);
         this.zoneMeshes.delete(id);
       }
     }
@@ -573,28 +576,54 @@ export class BattleRenderer3D {
     this.composer.render();
   }
 
+  private disposeObject3D(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.Points) {
+        child.geometry.dispose();
+        const mat = child.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat.dispose();
+      }
+    });
+  }
+
   public dispose(): void {
     this.fxMeshes.forEach((f) => {
       this.scene.remove(f.mesh);
-      if (f.mesh instanceof THREE.Mesh) {
-        f.mesh.geometry.dispose();
-        (f.mesh.material as THREE.Material).dispose();
-      }
+      this.disposeObject3D(f.mesh);
     });
+    for (const mesh of this.projMeshes.values()) {
+      this.scene.remove(mesh);
+      this.disposeObject3D(mesh);
+    }
+    this.projMeshes.clear();
+    for (const trail of this.chakramTrails.values()) {
+      this.scene.remove(trail);
+      this.disposeObject3D(trail);
+    }
+    this.chakramTrails.clear();
+    for (const mesh of this.zoneMeshes.values()) {
+      this.scene.remove(mesh);
+      this.disposeObject3D(mesh);
+    }
+    this.zoneMeshes.clear();
     for (const line of this.tetherMeshes.values()) {
       this.scene.remove(line);
-      if (line instanceof THREE.Group) {
-        line.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.geometry.dispose();
-            (child.material as THREE.Material).dispose();
-          }
-        });
-      } else if (line instanceof THREE.Mesh) {
-        line.geometry.dispose();
-        (line.material as THREE.Material).dispose();
-      }
+      this.disposeObject3D(line);
     }
+    this.tetherMeshes.clear();
+    for (const r of this.ringPool) {
+      this.scene.remove(r);
+      this.disposeObject3D(r);
+    }
+    this.ringPool = [];
+    this.disposeObject3D(this.arcGroup);
+    this.disposeObject3D(this.particlePool);
+    this.disposeObject3D(this.arena3d.group);
+    this.p1Model.dispose();
+    this.p2Model.dispose();
+    this.disposeObject3D(this.p1Model.group);
+    this.disposeObject3D(this.p2Model.group);
     this.envTexture.dispose();
     this.composer.dispose();
     this.renderer.dispose();

@@ -60,7 +60,11 @@ export const ResultsScreen: React.FC<Props> = ({
   const isDraw = summary.winnerSide === 'draw';
   const winnerBuild = p1Won ? summary.p1Build : summary.p2Build;
   const loserBuild = p1Won ? summary.p2Build : summary.p1Build;
-  const winnerCombo = p1Won ? summary.p1HighestCombo : summary.p2HighestCombo;
+  const winnerCombo = isDraw
+    ? Math.max(summary.p1HighestCombo, summary.p2HighestCombo)
+    : p1Won
+    ? summary.p1HighestCombo
+    : summary.p2HighestCombo;
 
   const reportText = [
     'CLASHFORGE BATTLE REPORT',
@@ -109,9 +113,9 @@ export const ResultsScreen: React.FC<Props> = ({
   };
 
   return (
-    <div style={{ minHeight: '100vh', padding: '24px 16px' }}>
-      <div className="cf-page" style={{ maxWidth: 920, display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div className="cf-panel cf-panel-gold" style={{ padding: 24, textAlign: 'center' }}>
+    <div className="cf-viewport">
+      <div className="cf-viewport-scroll cf-results-wrap" style={{ maxWidth: 960, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="cf-panel cf-panel-gold cf-results-banner" style={{ padding: 24, textAlign: 'center' }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
             <Trophy size={22} color={p1Won ? '#ffd166' : '#ff1e56'} />
             <span className="cf-tag cf-tag-gold">
@@ -145,7 +149,7 @@ export const ResultsScreen: React.FC<Props> = ({
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+        <div className="cf-results-cards" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
           {/* P1 Card */}
           <div className="cf-panel" style={{ padding: 16, borderColor: p1Won ? '#06d6a0' : 'rgba(148,163,184,0.22)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
@@ -192,25 +196,26 @@ export const ResultsScreen: React.FC<Props> = ({
               <span>Max Combo: <strong>{summary.p2HighestCombo}</strong></span>
             </div>
           </div>
-        </div>
 
-        {/* Dynamic Battle Report */}
-        <div className="cf-panel" style={{ padding: 18 }}>
-          <div style={{ fontWeight: 800, color: 'var(--cyan)', marginBottom: 8 }}>BATTLE REPORT</div>
-          <pre
-            style={{
-              margin: 0,
-              padding: 12,
-              borderRadius: 8,
-              background: '#060912',
-              color: '#e2e8f0',
-              fontSize: '0.8rem',
-              whiteSpace: 'pre-wrap',
-              fontFamily: 'monospace',
-            }}
-          >
-            {reportText}
-          </pre>
+          {/* Dynamic Battle Report */}
+          <div className="cf-panel cf-results-report-card" style={{ padding: 14 }}>
+            <div style={{ fontWeight: 800, color: 'var(--cyan)', marginBottom: 6 }}>BATTLE REPORT</div>
+            <pre
+              className="cf-results-report"
+              style={{
+                margin: 0,
+                padding: 12,
+                borderRadius: 8,
+                background: '#060912',
+                color: '#e2e8f0',
+                fontSize: '0.8rem',
+                whiteSpace: 'pre-wrap',
+                fontFamily: 'monospace',
+              }}
+            >
+              {reportText}
+            </pre>
+          </div>
         </div>
 
         {/* Campaign: next opponent preview on victory */}
@@ -235,7 +240,7 @@ export const ResultsScreen: React.FC<Props> = ({
 
         {/* Action Buttons */}
         {campaign ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+          <div className="cf-results-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
             {p1Won && !campaign.isFinalVictory && onCampaignContinue && (
               <button className="cf-btn cf-btn-gold" onClick={onCampaignContinue}>
                 <ChevronRight size={16} /> Continue — Stage {campaign.stageIndex + 2}
@@ -266,7 +271,7 @@ export const ResultsScreen: React.FC<Props> = ({
             </button>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+          <div className="cf-results-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
             <button className="cf-btn cf-btn-gold" onClick={onRematch}>
               <RotateCcw size={16} /> Rematch
             </button>

@@ -1039,14 +1039,84 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
     fElbow
   );
 
-  // Flowing Cape / Scarf / Wings
-  if (build.cape !== 'none') {
+  // Role Back Gear (crossed scabbards / thruster pods / chakra wheel / mantra runes)
+  const backX = shoulderPos.x - shoulderW * 0.2;
+  const backY = shoulderPos.y + torsoH * 0.22;
+  if (build.role === 'dual_swordist') {
+    ctx.save();
+    ctx.translate(backX, backY);
+    for (const ang of [-0.52, 0.52]) {
+      ctx.save();
+      ctx.rotate(ang);
+      ctx.fillStyle = '#12151e';
+      ctx.fillRect(-3, -torsoH * 0.88, 6, torsoH * 1.15);
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(-3.5, -torsoH * 0.96, 7, 7);
+      ctx.restore();
+    }
+    ctx.restore();
+  } else if (build.role === 'mecha_gunner') {
+    ctx.save();
+    ctx.translate(backX - 4, backY - 4);
+    ctx.rotate(-0.18);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-7, -14, 14, 24);
+    ctx.fillStyle = weaponGlow;
+    ctx.beginPath();
+    ctx.moveTo(-4, 10);
+    ctx.lineTo(0, 22 + Math.sin(animTime * 18) * 3);
+    ctx.lineTo(4, 10);
+    ctx.fill();
+    ctx.restore();
+  } else if (build.role === 'maharathi_warrior') {
+    ctx.save();
+    ctx.translate(backX - 2, backY - 6);
+    ctx.strokeStyle = '#c49a45';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = weaponGlow;
+    for (let i = 0; i < 4; i++) {
+      const a = animTime * 1.6 + (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 16, Math.sin(a) * 16, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (build.role === 'arcane_weaver') {
+    ctx.save();
+    ctx.translate(shoulderPos.x, hipPos.y - torsoH * 0.48);
+    ctx.fillStyle = weaponGlow;
+    for (let i = 0; i < 4; i++) {
+      const a = animTime * 1.8 + (i * Math.PI) / 2;
+      const rx = Math.cos(a) * 28;
+      const ry = Math.sin(a * 2) * 8;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 5);
+      ctx.lineTo(rx + 3.5, ry);
+      ctx.lineTo(rx, ry + 5);
+      ctx.lineTo(rx - 3.5, ry);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Flowing Cape / Scarf / Wings (with role fallback so redesigned cloth elements always render)
+  const effectiveCape =
+    build.cape !== 'none'
+      ? build.cape
+      : build.role === 'kalari_assassin' || build.role === 'dual_swordist'
+      ? 'cyber_scarf'
+      : 'royal_cape';
+  {
     ctx.save();
     ctx.translate(shoulderPos.x - shoulderW * 0.25, shoulderPos.y + 5);
     const flutter = Math.sin(animTime * 7.2) * 10 + (anim === 'dash' || anim === 'run' ? 24 : 0);
-    if (build.cape === 'cyber_scarf') {
-      ctx.strokeStyle = darkBody;
-      ctx.lineWidth = 9;
+    if (effectiveCape === 'cyber_scarf') {
+      ctx.strokeStyle = build.role === 'kalari_assassin' ? '#9e2a2b' : darkBody;
+      ctx.lineWidth = 8.5;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(0, 0);
@@ -1055,8 +1125,8 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
       ctx.strokeStyle = rimLight;
       ctx.lineWidth = 1.2;
       ctx.stroke();
-    } else if (build.cape === 'royal_cape') {
-      ctx.fillStyle = '#06080f';
+    } else if (effectiveCape === 'royal_cape') {
+      ctx.fillStyle = build.role === 'heavy_knight' ? '#1f2c28' : '#0b0e16';
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.quadraticCurveTo(-30 - flutter * 0.6, torsoH * 0.6, -45 - flutter, torsoH + thighLen * 1.18);
@@ -1064,7 +1134,10 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
       ctx.quadraticCurveTo(0, torsoH * 0.8, 6, torsoH * 0.55);
       ctx.closePath();
       ctx.fill();
-    } else if (build.cape === 'energy_wings') {
+      ctx.strokeStyle = trimTone;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else if (effectiveCape === 'energy_wings') {
       ctx.strokeStyle = rgba(weaponGlow, 0.55);
       ctx.fillStyle = rgba(elem.color, 0.14);
       ctx.lineWidth = 1.6;
@@ -1152,8 +1225,8 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
   ctx.quadraticCurveTo(2, -torsoH * 0.45, -waistW * 0.36, -3);
   ctx.stroke();
 
-  // Curved cloth waist obi sash
-  ctx.fillStyle = '#070a12';
+  // Curved cloth waist obi sash + belt clasp + hanging charm tag
+  ctx.fillStyle = build.role === 'kalari_assassin' ? '#8c1d24' : '#070a12';
   ctx.beginPath();
   ctx.moveTo(-waistW * 0.58, -7);
   ctx.quadraticCurveTo(0, -3, waistW * 0.58, -7);
@@ -1162,13 +1235,24 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
   ctx.closePath();
   ctx.fill();
 
-  // Subtle glowing astral core when awakened or arcane
-  if (awakening || build.role === 'arcane_weaver') {
+  // Buckle & hanging waist tag charm
+  ctx.fillStyle = trimTone;
+  ctx.fillRect(-3.5, -5.5, 7, 6);
+  const tagSwing = Math.sin(animTime * 5.2) * 3 - spineLean * 12;
+  ctx.save();
+  ctx.translate(-waistW * 0.44, 0);
+  ctx.rotate(tagSwing * 0.04);
+  ctx.fillStyle = build.role === 'kalari_assassin' || build.role === 'dual_swordist' ? '#b91c1c' : trimTone;
+  ctx.fillRect(-2.5, 2, 5, 11);
+  ctx.restore();
+
+  // Subtle glowing astral core when awakened, colossus, maharathi or arcane
+  if (awakening || build.role === 'arcane_weaver' || build.role === 'colossus_tanker' || build.role === 'maharathi_warrior') {
     ctx.fillStyle = elem.color;
     ctx.shadowColor = elem.color;
     ctx.shadowBlur = 12;
     ctx.beginPath();
-    ctx.arc(3, -torsoH * 0.6, 3.2, 0, Math.PI * 2);
+    ctx.arc(3, -torsoH * 0.6, build.role === 'colossus_tanker' ? 4.4 : 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.shadowBlur = 0;
   }
@@ -1269,17 +1353,70 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
       ctx.quadraticCurveTo(10, -headR - 8, 2, -headR * 0.85);
       ctx.fill();
       break;
+    case 'visor_crest':
+      ctx.fillStyle = '#9e7332';
+      ctx.fillRect(-headR * 0.6, -headR * 1.05, headR * 1.2, 5);
+      break;
+    case 'dual_band':
+      ctx.fillStyle = '#9b2c5c';
+      ctx.beginPath();
+      ctx.moveTo(-2, -headR * 0.7);
+      ctx.lineTo(headR * 0.75, -headR - 12);
+      ctx.lineTo(4, -headR * 0.78);
+      ctx.fill();
+      break;
+    case 'crown_halo':
+      ctx.strokeStyle = weaponGlow;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, -headR - 8, headR * 0.9, 3.2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'mecha_pod':
+      ctx.fillStyle = '#6b7a8f';
+      ctx.fillRect(-2, -headR - 14, 3.5, 14);
+      ctx.fillStyle = weaponGlow;
+      ctx.beginPath();
+      ctx.arc(0, -headR - 14, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    case 'assassin_hood':
+      ctx.fillStyle = '#181a20';
+      ctx.beginPath();
+      ctx.moveTo(-headR * 0.8, -headR * 0.6);
+      ctx.lineTo(-headR * 1.35, -headR * 0.95);
+      ctx.lineTo(headR * 0.5, -headR * 0.9);
+      ctx.closePath();
+      ctx.fill();
+      break;
     default:
       break;
   }
   ctx.restore();
 
-  // 6. Rounded Deltoid Cap + Front Arm + Luminous Detailed Weapon
+  // 6. Asymmetric Tiered Lead Pauldron + Front Arm + Luminous Detailed Weapon
   ctx.save();
-  ctx.fillStyle = darkBody;
+  ctx.translate(shoulderPos.x + shoulderW * 0.24, shoulderPos.y + 7);
+  ctx.fillStyle =
+    build.role === 'heavy_knight' || build.role === 'colossus_tanker'
+      ? '#a68952'
+      : build.role === 'maharathi_warrior'
+      ? '#c49a45'
+      : build.role === 'dual_swordist'
+      ? '#9b2c5c'
+      : build.role === 'asura_titan'
+      ? '#8a2030'
+      : build.role === 'arcane_weaver'
+      ? '#6c4a8c'
+      : build.role === 'mecha_gunner'
+      ? '#6b7a8f'
+      : '#262a34';
   ctx.beginPath();
-  ctx.ellipse(shoulderPos.x + shoulderW * 0.24, shoulderPos.y + 7, bicepR * 1.4, bicepR * 1.25, 0.2, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, bicepR * 1.65, bicepR * 1.4, 0.24, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = darkBody;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
   ctx.restore();
 
   drawSculptedLimb(
@@ -1301,8 +1438,8 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
   drawDetailedWeapon(ctx, build.weapon, elem.color, weaponGlow, awakening, attackProgress);
   ctx.restore();
 
-  // Sweeping Crescent Energy Slash Arc on Swings
-  if (!reflection && (anim === 'attack' || anim === 'special') && attackProgress > 0.25 && attackProgress < 0.95) {
+  // Sweeping Crescent Energy Slash Arc on Special Swings (normal attacks animate naturally like kicks)
+  if (!reflection && anim === 'special' && attackProgress > 0.25 && attackProgress < 0.95) {
     ctx.save();
     ctx.translate(shoulderPos.x + 12, shoulderPos.y + 18);
     const arcAlpha = Math.sin(((attackProgress - 0.25) / 0.7) * Math.PI) * 0.55;

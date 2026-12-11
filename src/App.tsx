@@ -23,6 +23,7 @@ import { ROLES } from './data/roles';
 import { WEAPONS } from './data/weapons';
 import {
   ArenaId,
+  DailyRiftRecord,
   Difficulty,
   FighterBuild,
   GameSettings,
@@ -37,6 +38,7 @@ import {
 import {
   advanceCampaignProgress,
   clearAllLocalData,
+  decodeDailyLeaderboard,
   deleteSavedFighter,
   hasSeenOnboarding,
   loadActiveFighter,
@@ -68,9 +70,12 @@ export const App: React.FC = () => {
 
   const [incomingChallenger, setIncomingChallenger] = useState<FighterBuild | null>(null);
   const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [sharedDailyRecord, setSharedDailyRecord] = useState<DailyRiftRecord | null>(null);
   const [screen, setScreen] = useState<ScreenId>(() => {
     const token = readChallengeTokenFromUrl();
-    return token ? 'challenge' : 'menu';
+    if (token) return 'challenge';
+    const dr = new URLSearchParams(window.location.search).get('dr');
+    return dr ? 'daily_rift' : 'menu';
   });
 
   const [matchConfig, setMatchConfig] = useState<ActiveMatchConfig | null>(null);
@@ -81,24 +86,35 @@ export const App: React.FC = () => {
     () => loadCampaignProgress().completedCount
   );
 
-  // First-run guide: only for brand-new players (challenge links jump straight into the flow)
-  const [showGuide, setShowGuide] = useState(
-    () => !readChallengeTokenFromUrl() && !hasSeenOnboarding()
-  );
+  // First-run guide: only for brand-new players (challenge/daily links jump straight into the flow)
+  const [showGuide, setShowGuide] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !readChallengeTokenFromUrl() && !params.get('dr') && !hasSeenOnboarding();
+  });
 
-  // Decode incoming challenge URL parameter once on mount
+  // Decode incoming ?c= challenge or ?dr= daily record URL parameter once on mount
   useEffect(() => {
     const token = readChallengeTokenFromUrl();
-    if (!token) return;
-    const decoded = decodeFighterBuild(token);
-    if (decoded.ok) {
-      setIncomingChallenger(decoded.fighter);
-      setChallengeError(null);
-    } else {
-      setIncomingChallenger(null);
-      setChallengeError(decoded.error);
+    if (token) {
+      const decoded = decodeFighterBuild(token);
+      if (decoded.ok) {
+        setIncomingChallenger(decoded.fighter);
+        setChallengeError(null);
+      } else {
+        setIncomingChallenger(null);
+        setChallengeError(decoded.error);
+      }
+      setScreen('challenge');
+      return;
     }
-    setScreen('challenge');
+    const dr = new URLSearchParams(window.location.search).get('dr');
+    if (dr) {
+      const rec = decodeDailyLeaderboard(dr);
+      if (rec) {
+        setSharedDailyRecord(rec);
+        setScreen('daily_rift');
+      }
+    }
   }, []);
 
   // Sync audio configuration
@@ -276,6 +292,15 @@ export const App: React.FC = () => {
       {screen === 'daily_rift' && (
         <DailyRiftScreen
           activeFighter={activeFighter}
+          sharedRecord={sharedDailyRecord}
+          onDismissShared={() => {
+            setSharedDailyRecord(null);
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('dr')) {
+              url.searchParams.delete('dr');
+              window.history.replaceState({}, '', url.toString());
+            }
+          }}
           onBack={() => setScreen('menu')}
           onStartDaily={({ p1, p2, arena, difficulty, dailyDate }) =>
             startMatch({

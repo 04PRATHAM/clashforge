@@ -46,7 +46,7 @@ export type AuraStyle =
 
 export type CapeStyle = 'none' | 'cyber_scarf' | 'royal_cape' | 'energy_wings';
 
-export type ArenaId = 'cyber_rooftop' | 'mythic_temple';
+export type ArenaId = 'cyber_rooftop' | 'mythic_temple' | 'shattered_spire';
 
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
@@ -205,7 +205,7 @@ export interface DestructibleProp {
   h: number;
   hp: number;
   maxHp: number;
-  kind: 'cyber_crate' | 'holo_pylon' | 'temple_pillar' | 'agni_brazier';
+  kind: 'cyber_crate' | 'holo_pylon' | 'temple_pillar' | 'agni_brazier' | 'core_crystal';
 }
 
 export interface ArenaDefinition {
@@ -278,6 +278,7 @@ export interface GameSettings {
   defaultDifficulty: Difficulty;
   touchControls: 'auto' | 'always' | 'off';
   screenShake: boolean;
+  inkOutline?: boolean;
 }
 
 export interface DailyRiftRecord {

@@ -70,7 +70,7 @@ export const CampaignScreen: React.FC<Props> = ({
               YOU BROKE THE ASCENT
             </h1>
             <p style={{ color: 'var(--text-muted)', maxWidth: 560, margin: '0 auto 6px' }}>
-              All six rivals have fallen — from the Iron Warden to the Asura Incarnate.
+              All {CAMPAIGN_ENCOUNTERS.length} trials have fallen — from the Iron Warden to Titan Ascendant.
               The ladder is yours. Re-run any trial, or take your legend back to the Forge.
             </p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap', marginTop: 16 }}>
@@ -89,11 +89,15 @@ export const CampaignScreen: React.FC<Props> = ({
             </div>
           </div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 1fr) minmax(320px, 1.4fr)', gap: 18 }}>
+          <div className="cf-campaign-grid">
             {/* Next battle preview */}
-            <div className="cf-panel" style={{ padding: 20, alignSelf: 'start', borderColor: nextEncounter.isBoss ? 'rgba(255,30,86,0.55)' : 'rgba(255,209,102,0.35)' }}>
+            <div className="cf-panel cf-campaign-preview" style={{ padding: 20, alignSelf: 'start', borderColor: nextEncounter.isBoss ? 'rgba(255,30,86,0.55)' : 'rgba(255,209,102,0.35)' }}>
               <div className="cf-tag" style={{ borderColor: '#ffd166', color: '#ffd166' }}>
-                {nextEncounter.isBoss ? 'FINAL BOSS AWAITS' : 'NEXT RIVAL'}
+                {nextEncounter.index === CAMPAIGN_ENCOUNTERS.length - 1
+                  ? 'FINAL BOSS AWAITS'
+                  : nextEncounter.isBoss
+                  ? 'BOSS ENCOUNTER'
+                  : 'NEXT RIVAL'}
               </div>
               <h3 style={{ margin: '8px 0 2px' }}>{nextEncounter.name}</h3>
               <div style={{ fontSize: '0.76rem', color: ELEMENTS[nextEncounter.opponent.element].color, fontWeight: 800, letterSpacing: '0.06em' }}>
@@ -120,7 +124,7 @@ export const CampaignScreen: React.FC<Props> = ({
             </div>
 
             {/* Ladder list */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="cf-campaign-ladder" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {CAMPAIGN_ENCOUNTERS.map((enc) => {
                 const cleared = enc.index < completedCount;
                 const available = enc.index === completedCount;

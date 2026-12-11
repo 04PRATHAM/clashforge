@@ -112,7 +112,7 @@ export const ChallengeScreen: React.FC<Props> = ({
     const cWeapon = WEAPONS[incomingChallenger.weapon];
 
     return (
-      <div style={{ minHeight: '100vh', paddingBottom: 32 }}>
+      <div className="cf-viewport">
         <header className="cf-header-bar">
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
             <ArrowLeft size={16} /> Menu
@@ -125,9 +125,9 @@ export const ChallengeScreen: React.FC<Props> = ({
           </button>
         </header>
 
-        <div className="cf-page" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
+        <div className="cf-viewport-scroll cf-two-col-screen" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
           {/* Shared Challenger */}
-          <div className="cf-panel cf-panel-gold" style={{ padding: 20, textAlign: 'center' }}>
+          <div className="cf-panel cf-panel-gold cf-compact-card" style={{ padding: 20, textAlign: 'center' }}>
             <span className="cf-tag cf-tag-gold">INCOMING CHALLENGER</span>
             <h2 style={{ margin: '8px 0 4px', fontSize: '1.55rem' }}>{incomingChallenger.name}</h2>
             <div style={{ color: cElem.color, fontWeight: 700, fontSize: '0.86rem', marginBottom: 10 }}>
@@ -152,7 +152,7 @@ export const ChallengeScreen: React.FC<Props> = ({
           </div>
 
           {/* Visitor Fighter & Launch */}
-          <div className="cf-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="cf-panel cf-compact-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="cf-tag">YOUR CHALLENGER BUILD</span>
               <button
@@ -280,7 +280,7 @@ export const ChallengeScreen: React.FC<Props> = ({
   };
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 32 }}>
+    <div className="cf-viewport">
       <header className="cf-header-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
@@ -288,15 +288,15 @@ export const ChallengeScreen: React.FC<Props> = ({
           </button>
           <div>
             <div style={{ fontWeight: 900, letterSpacing: '0.08em' }}>CHALLENGE A FRIEND</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            <div className="cf-header-sub" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               Zero servers needed — your entire warrior build lives inside the URL!
             </div>
           </div>
         </div>
       </header>
 
-      <div className="cf-page" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
-        <div className="cf-panel" style={{ padding: 20, textAlign: 'center' }}>
+      <div className="cf-viewport-scroll cf-two-col-screen" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20 }}>
+        <div className="cf-panel cf-compact-card" style={{ padding: 20, textAlign: 'center' }}>
           <span className="cf-tag">FIGHTER TO SHARE</span>
           <h2 style={{ margin: '8px 0 4px' }}>{selectedSender.name}</h2>
           <div style={{ color: sElem.color, fontWeight: 700, fontSize: '0.86rem', marginBottom: 8 }}>
@@ -330,7 +330,7 @@ export const ChallengeScreen: React.FC<Props> = ({
           </select>
         </div>
 
-        <div className="cf-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="cf-panel cf-compact-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ fontWeight: 800, fontSize: '1.05rem', color: 'var(--cyan)' }}>
             SHAREABLE CHALLENGE LINK
           </div>

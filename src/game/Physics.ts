@@ -159,7 +159,12 @@ export function stepFighterPhysics(
   return { hitJumpPad, landed: !wasGrounded && f.grounded };
 }
 
-export function separateFighters(a: FighterRuntime, b: FighterRuntime, arenaWidth: number): void {
+export function separateFighters(
+  a: FighterRuntime,
+  b: FighterRuntime,
+  arenaWidth: number,
+  suddenDeathShrink = 0
+): void {
   const roleA = ROLES[a.build.role];
   const roleB = ROLES[b.build.role];
   const minDist = (roleA.width + roleB.width) * 0.44;
@@ -170,8 +175,9 @@ export function separateFighters(a: FighterRuntime, b: FighterRuntime, arenaWidt
   if (dy < Math.min(roleA.height, roleB.height) * 0.78 && Math.abs(dx) < minDist) {
     const push = (minDist - Math.abs(dx)) * 0.5;
     const dir = dx >= 0 ? 1 : -1;
-    const marginA = Math.max(24, roleA.width * 0.55);
-    const marginB = Math.max(24, roleB.width * 0.55);
+    const inset = Math.max(0, suddenDeathShrink * 0.15);
+    const marginA = Math.min(arenaWidth * 0.45, Math.max(24, roleA.width * 0.55) + inset);
+    const marginB = Math.min(arenaWidth * 0.45, Math.max(24, roleB.width * 0.55) + inset);
     a.x = Math.max(marginA, Math.min(arenaWidth - marginA, a.x - dir * push));
     b.x = Math.max(marginB, Math.min(arenaWidth - marginB, b.x + dir * push));
   }

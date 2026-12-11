@@ -15,13 +15,30 @@ import {
   FaceMaskStyle,
 } from './CharacterTextures';
 import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARMOR, GOLD_FILIGREE } from './ReferenceArmor';
+import { getCachedBaseCharacterGltf, preloadBaseCharacterGltf, cloneBaseCharacterInstance } from './BaseModelLoader';
+import { buildGltfFaceMaskOverlay, buildRedesignedRoleOverlay, RoleArmorContext } from './RoleArmorBuilder';
 import { buildSkinnedBody, SkinnedJoint, SkinnedPart } from './SkinnedBody';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // ---- Attack motion easing helpers (weighty realistic timing) ----
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 const easeInQuad = (p: number): number => p * p;
 const easeOutCubic = (p: number): number => 1 - Math.pow(1 - p, 3);
 const smoothstep = (p: number): number => { const c = clamp01(p); return c * c * (3 - 2 * c); };
+
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vD = new THREE.Vector3();
+const _xAxis = new THREE.Vector3();
+const _yAxis = new THREE.Vector3();
+const _zAxis = new THREE.Vector3();
+const _mTarget = new THREE.Matrix4();
+const _mParentInv = new THREE.Matrix4();
+const _mLocal = new THREE.Matrix4();
+const _mGroupInv = new THREE.Matrix4();
+const _mWorldTarget = new THREE.Matrix4();
+const _sTemp = new THREE.Vector3();
 
 // Emissive color for each selectable Aura pattern (shown as an orbiting halo around the fighter)
 const AURA_COLOR: Record<AuraStyle, string> = {
@@ -700,6 +717,8 @@ export class FighterModel3D {
   private chakramFinger!: THREE.Group; // raised-index-finger mount for Sudarshana Chakram
   private capeGroup: THREE.Group;
   private capeSegments: THREE.Group[] = [];
+  private hangingDetails: THREE.Group[] = [];
+  private emissiveMats: THREE.MeshPhysicalMaterial[] = [];
   private awakenGroup: THREE.Group;
   private asuraSpectralGroup: THREE.Group | null = null;
   private asuraSpectralArms: Array<{ shoulder: THREE.Group; elbow: THREE.Group; basePitch: number; side: number }> = [];
@@ -711,21 +730,45 @@ export class FighterModel3D {
   private blockFillMat: THREE.MeshBasicMaterial;
   private slashArc: THREE.Mesh;
   private contactShadow: THREE.Mesh;
+  private inkOutlineMat: THREE.MeshBasicMaterial | null = null;
+  private inkOutlineMeshes: THREE.Object3D[] = [];
   // Anime-style energy aura: rising flame wisps, ground chakra ring, body rim glow & afterimages
   private energyWisps: Array<{ mesh: THREE.Mesh; baseY: number; phase: number; speed: number }> = [];
   private groundRing!: THREE.Group;
   private legLen: number;
+  private torsoH = 0.96;
+  private armorRoleMats!: RoleArmorContext['mats'];
+  private proceduralHiddenParts: THREE.Object3D[] = [];
+  private proceduralSkinnedMesh: THREE.SkinnedMesh | null = null;
+  private gltfHeadMaskGroup: THREE.Group | null = null;
+  private pelvisArmorGroup: THREE.Group | null = null;
+  private torsoArmorGroup: THREE.Group | null = null;
+  private shoulderCapGroupR: THREE.Group | null = null;
+  private shoulderCapGroupL: THREE.Group | null = null;
+  private elbowArmorGroupR: THREE.Group | null = null;
+  private elbowArmorGroupL: THREE.Group | null = null;
+  private hipArmorGroupR: THREE.Group | null = null;
+  private hipArmorGroupL: THREE.Group | null = null;
+  private kneeArmorGroupR: THREE.Group | null = null;
+  private kneeArmorGroupL: THREE.Group | null = null;
+  private gltfRoot: THREE.Object3D | null = null;
+  private gltfBones = new Map<string, THREE.Bone>();
+  private gltfMixer: THREE.AnimationMixer | null = null;
+  private gltfActions = new Map<string, THREE.AnimationAction>();
+  private gltfActiveAction: THREE.AnimationAction | null = null;
+  private gltfScale = 1;
+  private gltfWidthStretch = 1;
+  private gltfDepthStretch = 1;
+  private gltfMuscleThick = 1;
+  private roleSilhouetteScale = { torsoW: 1, shoulderW: 1, armT: 1, legT: 1 };
+  private gltfInkOutlines: THREE.Object3D[] = [];
+  private inkOutlineEnabled = false;
+  private disposed = false;
   private ringOuter!: THREE.Mesh;
   private ringInner!: THREE.Mesh;
   private rimGlowMats: THREE.MeshBasicMaterial[] = [];
   private afterimageGroup!: THREE.Group;
   private afterimageMats: THREE.MeshBasicMaterial[] = [];
-  // Slash ribbon trails (3D additive fading ribbons synced to active strike frames)
-  private slashRibbons: Array<{ mesh: THREE.Mesh; life: number; maxLife: number }> = [];
-  // Impact sparks (fading additive particles spawned at weapon tip on Active Strike frame)
-  private impactSparks: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; vx: number; vy: number; vz: number }> = [];
-  private ribbonSpawnTimer = 0;
-  private curAttackPhase: 'none' | 'windup' | 'active' | 'recovery' = 'none';
   // Continuous skinned body: joint Groups -> mirrored Bones (assigned by buildSkinnedBody)
   private syncSkinnedBones: () => void = () => {};
 
@@ -736,7 +779,7 @@ export class FighterModel3D {
   private prevY = 0;
   private build: FighterBuild;
 
-  constructor(build: FighterBuild) {
+  constructor(build: FighterBuild, options?: { inkOutline?: boolean }) {
     this.build = build;
     this.baseGlowColor = new THREE.Color(build.colors.glow);
     this.group = new THREE.Group();
@@ -752,6 +795,12 @@ export class FighterModel3D {
         : archetype === 'brawler'
         ? { ...baseS, shoulderWidth: baseS.shoulderWidth * 1.06, torsoWidth: baseS.torsoWidth * 1.1, armThickness: baseS.armThickness * 1.18, legThickness: baseS.legThickness * 1.12, headScale: baseS.headScale * 0.92 }
         : { ...baseS, torsoWidth: baseS.torsoWidth * 0.94, armThickness: baseS.armThickness * 0.97, legThickness: baseS.legThickness * 0.98 };
+    this.roleSilhouetteScale = {
+      torsoW: s.torsoWidth,
+      shoulderW: s.shoulderWidth,
+      armT: s.armThickness,
+      legT: s.legThickness,
+    };
 
     const clothTex = createArmorClothTexture(
       blendToReference(build.colors.primary, 0.22),
@@ -772,10 +821,16 @@ export class FighterModel3D {
     const faceStyle: FaceMaskStyle =
       build.role === 'asura_titan'
         ? 'asura_mask'
-        : build.role === 'mecha_gunner'
-        ? 'cyber_visor'
+        : build.role === 'colossus_tanker'
+        ? 'cyclops_helm'
+        : build.role === 'mecha_gunner' || build.role === 'heavy_knight'
+        ? 'single_eye_visor'
         : isHeavyArchetype
         ? 'armored_helm'
+        : build.role === 'kalari_assassin' || build.role === 'arcane_weaver'
+        ? 'hooded_single_eye'
+        : build.role === 'dual_swordist'
+        ? 'half_mask_single_eye'
         : isHoodedArchetype
         ? 'masked_nomad'
         : 'human_warrior';
@@ -789,9 +844,9 @@ export class FighterModel3D {
         ? 'wraps'
         : 'circuit';
 
-    const faceTex = createFaceMaskTexture(build.colors.primary, build.colors.visor, faceStyle);
-    const faceEmissiveTex = createFaceEmissiveTexture(build.colors.visor, faceStyle);
-    const veinTex = createArmorVeinEmissiveTexture(build.colors.glow, veinPattern);
+    const faceTex = createFaceMaskTexture(build.colors.primary, elem.color, faceStyle);
+    const faceEmissiveTex = createFaceEmissiveTexture(elem.color, faceStyle);
+    const veinTex = createArmorVeinEmissiveTexture(elem.color, veinPattern);
 
     // Distinct Physical PBR materials: metallic anodized armor + emissive energy veins vs sheen cloth vs leather
     const tunicMat = new THREE.MeshPhysicalMaterial({
@@ -938,6 +993,14 @@ export class FighterModel3D {
     const legLen = (isDuelistArchetype ? 0.82 : isHeavyArchetype ? 0.74 : 0.76) * hScale;
     this.legLen = legLen;
     const torsoH = 0.96 * hScale;
+    this.torsoH = torsoH;
+    this.armorRoleMats = {
+      obsidianMat,
+      trimMat,
+      leatherMat,
+      glowMat,
+      sashClothMat,
+    };
 
     // Anime-style energy aura (rising flame wisps, ground chakra ring, body rim glow & dash afterimages)
     this.initEnergySystem(build, elem.color);
@@ -1061,24 +1124,36 @@ export class FighterModel3D {
       blendWith: this.pelvis,
     });
 
-    // Matte Obsidian Chestplate Base + Glowing Molten Trim Border (for every warrior!)
-    const breastShape = new THREE.Shape();
-    breastShape.moveTo(-0.34 * s.shoulderWidth, torsoH * 0.86);
-    breastShape.lineTo(0.34 * s.shoulderWidth, torsoH * 0.86);
-    breastShape.lineTo(0.22 * s.torsoWidth, torsoH * 0.36);
-    breastShape.lineTo(0, torsoH * 0.28);
-    breastShape.lineTo(-0.22 * s.torsoWidth, torsoH * 0.36);
-    breastShape.closePath();
-    const breastTrim = makeExtruded(breastShape, 0.05, moltenTrimMat, 0.008);
-    breastTrim.position.z = 0.2;
-    this.torsoPivot.add(breastTrim);
-    const breastPlate = makeExtruded(breastShape, 0.07, obsidianMat, 0.015);
-    breastPlate.scale.set(0.92, 0.92, 1);
-    breastPlate.position.set(0, torsoH * 0.03, 0.205);
-    this.torsoPivot.add(breastPlate);
+    const isRedesignedRole =
+      build.role === 'kalari_assassin' ||
+      build.role === 'heavy_knight' ||
+      build.role === 'maharathi_warrior' ||
+      build.role === 'mecha_gunner' ||
+      build.role === 'asura_titan' ||
+      build.role === 'arcane_weaver' ||
+      build.role === 'dual_swordist' ||
+      build.role === 'colossus_tanker';
+
+    if (!isRedesignedRole) {
+      // Matte Obsidian Chestplate Base + Glowing Molten Trim Border (legacy non-redesigned fallback)
+      const breastShape = new THREE.Shape();
+      breastShape.moveTo(-0.34 * s.shoulderWidth, torsoH * 0.86);
+      breastShape.lineTo(0.34 * s.shoulderWidth, torsoH * 0.86);
+      breastShape.lineTo(0.22 * s.torsoWidth, torsoH * 0.36);
+      breastShape.lineTo(0, torsoH * 0.28);
+      breastShape.lineTo(-0.22 * s.torsoWidth, torsoH * 0.36);
+      breastShape.closePath();
+      const breastTrim = makeExtruded(breastShape, 0.05, moltenTrimMat, 0.008);
+      breastTrim.position.z = 0.2;
+      this.torsoPivot.add(breastTrim);
+      const breastPlate = makeExtruded(breastShape, 0.07, obsidianMat, 0.015);
+      breastPlate.scale.set(0.92, 0.92, 1);
+      breastPlate.position.set(0, torsoH * 0.03, 0.205);
+      this.torsoPivot.add(breastPlate);
+    }
 
     // Role-Distinct Silhouettes & Armor Sets (all 8 roles are structurally unique!)
-    if (build.role === 'colossus_tanker') {
+    if (!isRedesignedRole && build.role === 'colossus_tanker') {
       // COLOSSUS TANKER: Massive wide chest housing + multi-ring glowing Arc Reactor
       const chassisShape = new THREE.Shape();
       chassisShape.moveTo(-0.46 * s.torsoWidth, torsoH * 0.88);
@@ -1117,7 +1192,7 @@ export class FighterModel3D {
       reactorCore.rotation.x = Math.PI * 0.5;
       reactorCore.position.set(0, torsoH * 0.62, 0.31);
       this.torsoPivot.add(reactorCore);
-    } else if (build.role === 'heavy_knight') {
+    } else if (!isRedesignedRole && build.role === 'heavy_knight') {
       // HEAVY KNIGHT: Segmented medieval-cyber lamellar chest plate armor
       for (let i = 0; i < 3; i++) {
         const yOff = torsoH * (0.34 + i * 0.19);
@@ -1132,7 +1207,7 @@ export class FighterModel3D {
         rib.position.z = 0.21 + i * 0.01;
         this.torsoPivot.add(rib);
       }
-    } else if (build.role === 'maharathi_warrior') {
+    } else if (!isRedesignedRole && build.role === 'maharathi_warrior') {
       // MAHARATHI WARRIOR: Layered golden Kavacha chestplate + central Surya jewel
       for (const side of [-1, 1]) {
         const kavaShape = new THREE.Shape();
@@ -1157,7 +1232,7 @@ export class FighterModel3D {
       suryaGem.rotation.x = Math.PI * 0.5;
       suryaGem.position.set(0, torsoH * 0.64, 0.25);
       this.torsoPivot.add(suryaGem);
-    } else if (build.role === 'asura_titan') {
+    } else if (!isRedesignedRole && build.role === 'asura_titan') {
       // ASURA TITAN: Fierce spiked chest collar + extra spectral arms (visible during Awaken!)
       const skullBelt = makeLathe(
         [
@@ -1230,7 +1305,7 @@ export class FighterModel3D {
         }
       }
       this.torsoPivot.add(this.asuraSpectralGroup);
-    } else if (build.role === 'mecha_gunner') {
+    } else if (!isRedesignedRole && build.role === 'mecha_gunner') {
       // MECHA GUNNER: Jet-Pack Twin Thrusters + Flickering Flame Cones + Chest Telemetry Bar
       const hudBar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.06, 0.05), glowMat);
       hudBar.position.set(0, torsoH * 0.7, 0.21);
@@ -1257,7 +1332,7 @@ export class FighterModel3D {
         this.torsoPivot.add(exhaust);
         this.jetFlames.push(exhaust);
       }
-    } else if (build.role === 'dual_swordist') {
+    } else if (!isRedesignedRole && build.role === 'dual_swordist') {
       // DUAL SWORDIST: Crossed Cyber-Katana Back Scabbards + Angular Speed Vanes
       for (const side of [-1, 1]) {
         const sheathShape = new THREE.Shape();
@@ -1271,7 +1346,7 @@ export class FighterModel3D {
         sheath.rotation.z = side * 0.52;
         this.torsoPivot.add(sheath);
       }
-    } else if (build.role === 'arcane_weaver') {
+    } else if (!isRedesignedRole && build.role === 'arcane_weaver') {
       // ARCANE WEAVER: Orbiting 3D Floating Glowing Mantra Runes around torso
       this.arcaneRuneGroup = new THREE.Group();
       this.arcaneRuneGroup.position.set(0, torsoH * 0.55, 0);
@@ -1305,15 +1380,17 @@ export class FighterModel3D {
     }
 
     // Asymmetric Diagonal Cloth Sash Across Chest (Hades / Arcane style!)
-    const diagSash = new THREE.Shape();
-    diagSash.moveTo(0.4 * s.shoulderWidth, torsoH * 0.94);
-    diagSash.lineTo(0.21 * s.shoulderWidth, torsoH * 0.94);
-    diagSash.lineTo(-0.24 * s.torsoWidth, torsoH * 0.04);
-    diagSash.lineTo(-0.08 * s.torsoWidth, torsoH * 0.04);
-    diagSash.closePath();
-    const chestSash = makeExtruded(diagSash, 0.44 * s.torsoWidth, sashClothMat, 0.009);
-    chestSash.position.z = 0.03;
-    this.torsoPivot.add(chestSash);
+    if (!isRedesignedRole) {
+      const diagSash = new THREE.Shape();
+      diagSash.moveTo(0.4 * s.shoulderWidth, torsoH * 0.94);
+      diagSash.lineTo(0.21 * s.shoulderWidth, torsoH * 0.94);
+      diagSash.lineTo(-0.24 * s.torsoWidth, torsoH * 0.04);
+      diagSash.lineTo(-0.08 * s.torsoWidth, torsoH * 0.04);
+      diagSash.closePath();
+      const chestSash = makeExtruded(diagSash, 0.44 * s.torsoWidth, sashClothMat, 0.009);
+      chestSash.position.z = 0.03;
+      this.torsoPivot.add(chestSash);
+    }
 
     // Sculpted Fur-Lined / Feathered Neck Collar (removed giant arch behind head!)
     const collarGroup = new THREE.Group();
@@ -1336,7 +1413,7 @@ export class FighterModel3D {
     this.torsoPivot.add(collarGroup);
 
     // Secondary Back-Mounted Emblem / Aura Crest Behind Shoulders (clear of head silhouette!)
-    if (build.role !== 'mecha_gunner' && build.role !== 'dual_swordist' && build.role !== 'arcane_weaver') {
+    if (!isRedesignedRole && build.role !== 'mecha_gunner' && build.role !== 'dual_swordist' && build.role !== 'arcane_weaver') {
       const backCrest = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.022, 6, 6), moltenTrimMat);
       backCrest.position.set(0, torsoH * 0.66, -0.26);
       this.torsoPivot.add(backCrest);
@@ -1347,9 +1424,10 @@ export class FighterModel3D {
     this.capeGroup.position.set(0, torsoH * 0.95, -0.21);
     this.torsoPivot.add(this.capeGroup);
     const showScarfOrCape =
-      build.cape === 'royal_cape' ||
-      build.cape === 'cyber_scarf' ||
-      build.cape === 'none'; // Stylized warriors sport flowing tattered cape or kalari scarf cleanly!
+      !isRedesignedRole &&
+      (build.cape === 'royal_cape' ||
+        build.cape === 'cyber_scarf' ||
+        build.cape === 'none'); // Stylized warriors sport flowing tattered cape or kalari scarf cleanly!
     if (showScarfOrCape) {
       const isScarf = build.cape === 'cyber_scarf' || build.role === 'kalari_assassin' || build.cape === 'none';
       const capeCloth = build.role === 'kalari_assassin' ? sashClothMat : obsidianMat;
@@ -1386,7 +1464,7 @@ export class FighterModel3D {
         this.capeSegments.push(segPivot);
         parentSeg = segPivot;
       }
-    } else if (build.cape === 'energy_wings') {
+    } else if (!isRedesignedRole && build.cape === 'energy_wings') {
       for (const side of [-1, 1]) {
         const wingShape = new THREE.Shape();
         wingShape.moveTo(0, 0);
@@ -1440,6 +1518,7 @@ export class FighterModel3D {
     // Rotate head mesh so face UV aligns cleanly forward (+Z)
     headMesh.rotation.y = Math.PI * 0.5;
     this.headPivot.add(headMesh);
+    this.proceduralHiddenParts.push(headMesh);
 
     if (isHoodedArchetype) {
       // Pointed Draped Nomad / Assassin Hood Cowl (extruded sculpted mantle, NOT a ball!)
@@ -1466,9 +1545,10 @@ export class FighterModel3D {
         leatherMat
       );
       this.headPivot.add(hairCap);
+      this.proceduralHiddenParts.push(hairCap);
     }
 
-    if (build.role === 'asura_titan') {
+    if (!isRedesignedRole && build.role === 'asura_titan') {
       // Sweeping dark-metallic + glowing tip Asura Demon Horns
       for (const side of [-1, 1]) {
         const hornCurve = new THREE.CatmullRomCurve3([
@@ -1481,7 +1561,7 @@ export class FighterModel3D {
         hornTip.position.set(side * 0.22, headR * 2.95, -0.05);
         this.headPivot.add(hornTip);
       }
-    } else if (build.role === 'maharathi_warrior') {
+    } else if (!isRedesignedRole && build.role === 'maharathi_warrior') {
       // Ornate Golden Tiered Indian Royal Crown (Mukut) + Surya Gem + Glowing Chakra Halo
       const mukutBase = makeLathe(
         [
@@ -1533,7 +1613,7 @@ export class FighterModel3D {
         horn.rotation.x = 0.25;
         this.headPivot.add(horn);
       }
-    } else if (build.role === 'mecha_gunner') {
+    } else if (!isRedesignedRole && build.role === 'mecha_gunner') {
       // Cyber Comms Fin Antenna
       const fin = makeExtruded(
         new THREE.Shape().moveTo(0, headR * 1.3).lineTo(0.04, headR * 2.65).lineTo(0.12, headR * 1.45),
@@ -1544,7 +1624,7 @@ export class FighterModel3D {
       fin.position.set(headR * 0.82, 0, -0.02);
       fin.rotation.y = Math.PI * 0.5;
       this.headPivot.add(fin);
-    } else if (build.role === 'dual_swordist') {
+    } else if (!isRedesignedRole && build.role === 'dual_swordist') {
       // Cyber-Ninja Samurai Forehead Crest
       const vFin = new THREE.Shape();
       vFin.moveTo(0, headR * 1.55);
@@ -1556,7 +1636,7 @@ export class FighterModel3D {
       const cyberCrest = makeExtruded(vFin, 0.025, glowMat, 0.005);
       cyberCrest.position.z = headR * 0.86;
       this.headPivot.add(cyberCrest);
-    } else if (build.role === 'arcane_weaver') {
+    } else if (!isRedesignedRole && build.role === 'arcane_weaver') {
       const halo = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.022, 6, 20), glowMat);
       halo.rotation.x = Math.PI * 0.5;
       halo.position.y = headR * 2.45;
@@ -1569,7 +1649,7 @@ export class FighterModel3D {
       shoulder.position.set(side * 0.48 * s.shoulderWidth, torsoH * 0.87, 0);
       this.torsoPivot.add(shoulder);
 
-      if (side === 1) {
+      if (!isRedesignedRole && side === 1) {
         // ASYMMETRIC LEAD ARM: Oversized 2-layer obsidian shoulder pauldron + molten rune trim
         const pShape = new THREE.Shape();
         pShape.moveTo(-0.16, 0.06);
@@ -1589,7 +1669,7 @@ export class FighterModel3D {
         tier2.position.set(0.08, -0.11, 0);
         tier2.scale.multiplyScalar(0.84);
         shoulder.add(tier2);
-      } else {
+      } else if (!isRedesignedRole) {
         // ASYMMETRIC OFFHAND: Sleek minimal strapped cloth/leather shoulder wrap
         const capShape = new THREE.Shape();
         capShape.moveTo(-0.1, 0.02);
@@ -1602,7 +1682,7 @@ export class FighterModel3D {
         shoulder.add(cap);
       }
 
-      if (build.role === 'colossus_tanker') {
+      if (!isRedesignedRole && build.role === 'colossus_tanker') {
         const armPiston = makeLathe(
           [
             [0.025, -0.44],
@@ -1703,6 +1783,7 @@ export class FighterModel3D {
       handMesh.position.y = -0.45;
       handMesh.rotation.y = Math.PI * 0.5;
       elbow.add(handMesh);
+      this.proceduralHiddenParts.push(handMesh);
 
       const mount = new THREE.Group();
       mount.position.set(0, -0.5, 0.02);
@@ -1802,21 +1883,33 @@ export class FighterModel3D {
         blendWith: hip,
       });
 
-      // Floating Dark Obsidian Knee Cop inlaid with Thin Glowing Trim Edge
-      const kShape = new THREE.Shape();
-      kShape.moveTo(0, 0.095);
-      kShape.lineTo(0.105 * s.legThickness, 0.035);
-      kShape.lineTo(0.08 * s.legThickness, -0.095);
-      kShape.lineTo(-0.08 * s.legThickness, -0.095);
-      kShape.lineTo(-0.105 * s.legThickness, 0.035);
-      kShape.closePath();
-      const kTrim = makeExtruded(kShape, 0.06, moltenTrimMat, 0.004);
-      kTrim.position.z = 0.098 * s.legThickness;
-      knee.add(kTrim);
-      const kneePlate = makeExtruded(kShape, 0.075, obsidianMat, 0.01);
-      kneePlate.scale.set(0.88, 0.88, 1);
-      kneePlate.position.z = 0.108 * s.legThickness;
-      knee.add(kneePlate);
+      const isLegacyLegRole =
+        build.role !== 'kalari_assassin' &&
+        build.role !== 'heavy_knight' &&
+        build.role !== 'maharathi_warrior' &&
+        build.role !== 'mecha_gunner' &&
+        build.role !== 'asura_titan' &&
+        build.role !== 'arcane_weaver' &&
+        build.role !== 'dual_swordist' &&
+        build.role !== 'colossus_tanker';
+
+      if (isLegacyLegRole) {
+        // Floating Dark Obsidian Knee Cop inlaid with Thin Glowing Trim Edge
+        const kShape = new THREE.Shape();
+        kShape.moveTo(0, 0.095);
+        kShape.lineTo(0.105 * s.legThickness, 0.035);
+        kShape.lineTo(0.08 * s.legThickness, -0.095);
+        kShape.lineTo(-0.08 * s.legThickness, -0.095);
+        kShape.lineTo(-0.105 * s.legThickness, 0.035);
+        kShape.closePath();
+        const kTrim = makeExtruded(kShape, 0.06, moltenTrimMat, 0.004);
+        kTrim.position.z = 0.098 * s.legThickness;
+        knee.add(kTrim);
+        const kneePlate = makeExtruded(kShape, 0.075, obsidianMat, 0.01);
+        kneePlate.scale.set(0.88, 0.88, 1);
+        kneePlate.position.z = 0.108 * s.legThickness;
+        knee.add(kneePlate);
+      }
 
       // Sculpted Calf + Front Armored Shin Greave Plate below knee gap
       const shin = buildLoftedAnatomy(
@@ -1838,21 +1931,23 @@ export class FighterModel3D {
         blendWith: hip,
       });
 
-      const greaveShape = new THREE.Shape();
-      greaveShape.moveTo(-0.065 * s.legThickness, -0.1);
-      greaveShape.lineTo(0.065 * s.legThickness, -0.1);
-      greaveShape.lineTo(0.045 * s.legThickness, -legLen * 0.88);
-      greaveShape.lineTo(-0.045 * s.legThickness, -legLen * 0.88);
-      greaveShape.closePath();
-      const greaveTrim = makeExtruded(greaveShape, 0.03, moltenTrimMat, 0.004);
-      greaveTrim.position.z = 0.095 * s.legThickness;
-      knee.add(greaveTrim);
-      const greavePlate = makeExtruded(greaveShape, 0.04, obsidianMat, 0.008);
-      greavePlate.scale.set(0.84, 0.94, 1);
-      greavePlate.position.z = 0.105 * s.legThickness;
-      knee.add(greavePlate);
+      if (isLegacyLegRole) {
+        const greaveShape = new THREE.Shape();
+        greaveShape.moveTo(-0.065 * s.legThickness, -0.1);
+        greaveShape.lineTo(0.065 * s.legThickness, -0.1);
+        greaveShape.lineTo(0.045 * s.legThickness, -legLen * 0.88);
+        greaveShape.lineTo(-0.045 * s.legThickness, -legLen * 0.88);
+        greaveShape.closePath();
+        const greaveTrim = makeExtruded(greaveShape, 0.03, moltenTrimMat, 0.004);
+        greaveTrim.position.z = 0.095 * s.legThickness;
+        knee.add(greaveTrim);
+        const greavePlate = makeExtruded(greaveShape, 0.04, obsidianMat, 0.008);
+        greavePlate.scale.set(0.84, 0.94, 1);
+        greavePlate.position.z = 0.105 * s.legThickness;
+        knee.add(greavePlate);
+      }
 
-      if (build.role === 'colossus_tanker') {
+      if (!isRedesignedRole && build.role === 'colossus_tanker') {
         const legPiston = makeLathe(
           [
             [0.026, -legLen * 0.85],
@@ -1865,7 +1960,7 @@ export class FighterModel3D {
         );
         legPiston.position.set(side * 0.11 * s.legThickness, 0, -0.02);
         knee.add(legPiston);
-      } else if (isHeavyArchetype || isDuelistArchetype) {
+      } else if (!isRedesignedRole && (isHeavyArchetype || isDuelistArchetype)) {
         const tassetShape = new THREE.Shape();
         tassetShape.moveTo(-0.085 * s.legThickness, -0.06);
         tassetShape.lineTo(0.085 * s.legThickness, -0.06);
@@ -1881,7 +1976,7 @@ export class FighterModel3D {
         tasset.position.z = 0.145 * s.legThickness;
         hip.add(tasset);
       }
-      if (build.role === 'kalari_assassin') {
+      if (!isRedesignedRole && build.role === 'kalari_assassin') {
         for (const wrapY of [-legLen * 0.3, -legLen * 0.58]) {
           const wrapRing = new THREE.Mesh(
             new THREE.TorusGeometry(0.095 * s.legThickness, 0.016, 6, 12),
@@ -1910,6 +2005,7 @@ export class FighterModel3D {
       bootMesh.rotation.y = -Math.PI * 0.5;
       bootMesh.position.set(0, -legLen - 0.02, 0.02);
       knee.add(bootMesh);
+      this.proceduralHiddenParts.push(bootMesh);
 
       if (isHeavyArchetype) {
         // Layered steel sabaton toe cap over boot front
@@ -1923,6 +2019,7 @@ export class FighterModel3D {
         sabaton.rotation.y = -Math.PI * 0.5;
         sabaton.position.set(0, -legLen - 0.015, 0.02);
         knee.add(sabaton);
+        this.proceduralHiddenParts.push(sabaton);
       }
 
       return { hip, knee };
@@ -1934,6 +2031,52 @@ export class FighterModel3D {
     this.kneeL = lLeg.knee;
     this.hipR = rLeg.hip;
     this.kneeR = rLeg.knee;
+
+    if (isRedesignedRole) {
+      buildRedesignedRoleOverlay({
+        build,
+        elemColor: elem.color,
+        torsoH,
+        legLen,
+        headR,
+        s,
+        pelvis: this.pelvis,
+        torsoPivot: this.torsoPivot,
+        headPivot: this.headPivot,
+        shoulderR: this.shoulderR,
+        elbowR: this.elbowR,
+        shoulderL: this.shoulderL,
+        elbowL: this.elbowL,
+        hipR: this.hipR,
+        kneeR: this.kneeR,
+        hipL: this.hipL,
+        kneeL: this.kneeL,
+        capeGroup: this.capeGroup,
+        capeSegments: this.capeSegments,
+        hangingDetails: this.hangingDetails,
+        emissiveMats: this.emissiveMats,
+        onMaharathiHalo: (group) => {
+          this.maharathiHalo = group;
+        },
+        onJetFlames: (flames) => {
+          this.jetFlames.push(...flames);
+        },
+        onArcaneRunes: (group) => {
+          this.arcaneRuneGroup = group;
+        },
+        onAsuraSpectral: (group, arms) => {
+          this.asuraSpectralGroup = group;
+          this.asuraSpectralArms.push(...arms);
+        },
+        mats: {
+          obsidianMat,
+          trimMat,
+          leatherMat,
+          glowMat,
+          sashClothMat,
+        },
+      });
+    }
 
     // Fuse all rigid body segments into ONE continuous SkinnedMesh sharing a Bone
     // hierarchy that mirrors the joint Groups (armor/head/hands/boots stay attached).
@@ -1950,7 +2093,40 @@ export class FighterModel3D {
       { obj: this.hipL, parent: this.pelvis },
       { obj: this.kneeL, parent: this.hipL },
     ];
-    this.syncSkinnedBones = buildSkinnedBody(this.group, skinnedParts, jointRig).sync;
+    const skinnedRes = buildSkinnedBody(this.group, skinnedParts, jointRig);
+    this.syncSkinnedBones = skinnedRes.sync;
+    this.proceduralSkinnedMesh = skinnedRes.skinned;
+
+    // Wrap each joint's armor/cosmetic children in dedicated leaf containers so they can scale
+    // and orient cleanly onto Quaternius glTF skeleton bones without distorting child joints.
+    const wrapArmor = (parentJoint: THREE.Group, skipChildren: THREE.Object3D[]): THREE.Group => {
+      const armorGrp = new THREE.Group();
+      const skip = new Set(skipChildren);
+      const toMove = parentJoint.children.filter((c) => !skip.has(c));
+      for (const child of toMove) armorGrp.add(child);
+      parentJoint.add(armorGrp);
+      return armorGrp;
+    };
+    this.pelvisArmorGroup = wrapArmor(this.pelvis, [this.torsoPivot, this.hipR, this.hipL]);
+    this.torsoArmorGroup = wrapArmor(this.torsoPivot, [this.headPivot, this.shoulderR, this.shoulderL, this.capeGroup]);
+    this.shoulderCapGroupR = wrapArmor(this.shoulderR, [this.elbowR]);
+    this.shoulderCapGroupL = wrapArmor(this.shoulderL, [this.elbowL]);
+    this.elbowArmorGroupR = wrapArmor(this.elbowR, [this.weaponMountR]);
+    this.elbowArmorGroupL = wrapArmor(this.elbowL, [this.weaponMountL]);
+    this.hipArmorGroupR = wrapArmor(this.hipR, [this.kneeR]);
+    this.hipArmorGroupL = wrapArmor(this.hipL, [this.kneeL]);
+    this.kneeArmorGroupR = wrapArmor(this.kneeR, []);
+    this.kneeArmorGroupL = wrapArmor(this.kneeL, []);
+
+    this.gltfHeadMaskGroup = buildGltfFaceMaskOverlay(
+      build.role,
+      headR,
+      elem.color,
+      this.armorRoleMats,
+      this.emissiveMats
+    );
+    this.gltfHeadMaskGroup.visible = false;
+    this.headPivot.add(this.gltfHeadMaskGroup);
 
     // Radiant AWAKEN Halo & Chakra Ring
     this.awakenGroup = new THREE.Group();
@@ -2002,6 +2178,319 @@ export class FighterModel3D {
     this.slashArc.position.set(0.12, torsoH * 0.65, 0.35);
     this.slashArc.visible = false;
     this.torsoPivot.add(this.slashArc);
+
+    this.inkOutlineEnabled = !!options?.inkOutline;
+    this.initInkOutlines(this.inkOutlineEnabled);
+
+    const cachedGltf = getCachedBaseCharacterGltf();
+    if (cachedGltf) {
+      this.attachGltfBase(cachedGltf);
+    } else {
+      void preloadBaseCharacterGltf().then((gltf) => {
+        if (gltf && !this.disposed) {
+          this.attachGltfBase(gltf);
+        }
+      });
+    }
+  }
+
+  /** Attaches the CC0 Quaternius humanoid base glTF, themes its materials, and wires bone animations. */
+  private attachGltfBase(gltf: GLTF): void {
+    if (this.gltfRoot || this.disposed) return;
+
+    const cloned = cloneBaseCharacterInstance(gltf);
+    this.gltfRoot = cloned.root;
+    this.gltfBones = cloned.bones;
+
+    const targetHeight = this.legLen * 2 + this.torsoH;
+    this.gltfScale = targetHeight / 1.85;
+    const isTankOrTitan =
+      this.build.role === 'colossus_tanker' ||
+      this.build.role === 'asura_titan' ||
+      this.build.role === 'heavy_knight';
+    const isAgile =
+      this.build.role === 'kalari_assassin' ||
+      this.build.role === 'dual_swordist' ||
+      this.build.role === 'arcane_weaver';
+    const widthStretch = isTankOrTitan ? 1.38 : isAgile ? 1.14 : 1.24;
+    const depthStretch = isTankOrTitan ? 1.28 : isAgile ? 1.12 : 1.2;
+    this.gltfWidthStretch = widthStretch;
+    this.gltfDepthStretch = depthStretch;
+    this.gltfRoot.scale.set(this.gltfScale * widthStretch, this.gltfScale, this.gltfScale * depthStretch);
+
+    // Thicken torso, shoulder, bicep, forearm, thigh, and calf bones for dark-fantasy heroic bulk
+    const muscleThick = isTankOrTitan ? 1.32 : isAgile ? 1.12 : 1.22;
+    this.gltfMuscleThick = muscleThick;
+    for (const bName of [
+      'Torso',
+      'Chest',
+      'UpperArm.R',
+      'UpperArm.L',
+      'LowerArm.R',
+      'LowerArm.L',
+      'UpperLeg.R',
+      'UpperLeg.L',
+      'LowerLeg.R',
+      'LowerLeg.L',
+    ]) {
+      const b = this.gltfBones.get(bName) ?? this.gltfBones.get(bName.replace(/\./g, ''));
+      if (b) {
+        const sVal = bName === 'Chest' || bName === 'Torso' ? muscleThick * 1.06 : muscleThick;
+        b.scale.set(sVal, 1, sVal);
+      }
+    }
+
+    // Hide primitive fallback geometry (and any ink outline clones attached to them!)
+    const hiddenSet = new Set<THREE.Object3D>(this.proceduralHiddenParts);
+    if (this.proceduralSkinnedMesh) {
+      this.proceduralSkinnedMesh.visible = false;
+      hiddenSet.add(this.proceduralSkinnedMesh);
+    }
+    for (const part of this.proceduralHiddenParts) {
+      part.visible = false;
+    }
+    for (const outline of this.inkOutlineMeshes) {
+      const src = outline.userData?.sourceMesh as THREE.Object3D | undefined;
+      if (src && hiddenSet.has(src)) {
+        outline.visible = false;
+      }
+    }
+    if (this.gltfHeadMaskGroup) {
+      this.gltfHeadMaskGroup.visible = true;
+    }
+
+    // Flip lead/off shoulder pauldron wrappers outward on Quaternius (UpperArm.R sits on -X, UpperArm.L on +X)
+    if (this.shoulderCapGroupR) this.shoulderCapGroupR.rotation.y = Math.PI;
+    if (this.shoulderCapGroupL) this.shoulderCapGroupL.rotation.y = Math.PI;
+
+    // Theme Quaternius base materials with role charcoal / weave + user Style dyes for live customization
+    const role = this.build.role;
+    const elem = ELEMENTS[this.build.element];
+    const weaveTex = createClothWeaveTexture();
+    const brushedTex = createBrushedMetalTexture();
+    const isArmoredSuit = role === 'heavy_knight' || role === 'mecha_gunner' || role === 'colossus_tanker';
+    const isHideHair =
+      isArmoredSuit || role === 'kalari_assassin' || role === 'arcane_weaver';
+
+    const dyePrimary = new THREE.Color(this.build.colors.primary);
+    const dyeSecondary = new THREE.Color(this.build.colors.secondary);
+    const roleBaseDark = new THREE.Color(
+      role === 'heavy_knight'
+        ? 0x1c2026
+        : role === 'mecha_gunner'
+        ? 0x1a1e26
+        : role === 'colossus_tanker'
+        ? 0x1b1d21
+        : role === 'asura_titan'
+        ? 0x19131c
+        : role === 'arcane_weaver'
+        ? 0x171422
+        : 0x181a21
+    );
+    const shirtCol =
+      role === 'maharathi_warrior'
+        ? new THREE.Color(0xdca832)
+        : roleBaseDark.clone().lerp(dyePrimary, 0.34);
+    const pantsCol =
+      role === 'maharathi_warrior'
+        ? new THREE.Color(0x9e161a)
+        : new THREE.Color(0x14161c).lerp(dyeSecondary, 0.24);
+    const skinCol = isArmoredSuit
+      ? roleBaseDark.clone().lerp(dyePrimary, 0.2).getHex()
+      : role === 'kalari_assassin' || role === 'arcane_weaver'
+      ? 0x1c1820
+      : role === 'asura_titan'
+      ? 0x3b2128
+      : role === 'maharathi_warrior'
+      ? 0xc98c68
+      : 0xa67c62;
+
+    this.gltfRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const mapped = mats.map((orig) => {
+        const name = orig?.name ?? '';
+        if (name === 'Hair') {
+          if (isHideHair) return new THREE.MeshBasicMaterial({ visible: false });
+          if (role === 'maharathi_warrior') {
+            return new THREE.MeshPhysicalMaterial({ color: 0x141115, roughness: 0.72, metalness: 0.08 });
+          }
+        }
+        if (name === 'Eye') {
+          const eyeColor = new THREE.Color(this.build.colors.visor || elem.color);
+          return new THREE.MeshPhysicalMaterial({
+            color: eyeColor,
+            emissive: eyeColor,
+            emissiveIntensity: 1.7,
+            roughness: 0.2,
+          });
+        }
+        if (name === 'Skin' || name === 'Skin_Darker') {
+          return new THREE.MeshPhysicalMaterial({
+            color: name === 'Skin_Darker' ? new THREE.Color(skinCol).multiplyScalar(0.84) : skinCol,
+            roughness: isArmoredSuit ? 0.42 : 0.58,
+            metalness: isArmoredSuit ? 0.55 : 0.04,
+            roughnessMap: isArmoredSuit ? brushedTex : weaveTex,
+            bumpMap: isArmoredSuit ? brushedTex : weaveTex,
+            bumpScale: isArmoredSuit ? 0.012 : 0.004,
+          });
+        }
+        if (name === 'LightBrown') {
+          const isKavachaTorso = role === 'maharathi_warrior';
+          return new THREE.MeshPhysicalMaterial({
+            color: isKavachaTorso ? shirtCol : shirtCol.clone().multiplyScalar(0.82),
+            map: isKavachaTorso ? brushedTex : weaveTex,
+            roughnessMap: isKavachaTorso ? brushedTex : weaveTex,
+            bumpMap: isKavachaTorso ? brushedTex : weaveTex,
+            bumpScale: isKavachaTorso ? 0.012 : 0.014,
+            roughness: isKavachaTorso ? 0.24 : 0.88,
+            metalness: isKavachaTorso ? 0.88 : 0.02,
+            clearcoat: isKavachaTorso ? 0.3 : 0,
+            sheen: isKavachaTorso ? 0 : 0.45,
+          });
+        }
+        if (name === 'LightBlue') {
+          const isCrimsonDhoti = role === 'maharathi_warrior';
+          return new THREE.MeshPhysicalMaterial({
+            color: isCrimsonDhoti ? pantsCol : pantsCol.clone().multiplyScalar(0.84),
+            map: weaveTex,
+            roughnessMap: weaveTex,
+            bumpMap: weaveTex,
+            bumpScale: 0.014,
+            roughness: isCrimsonDhoti ? 0.78 : 0.9,
+            metalness: 0.02,
+            sheen: isCrimsonDhoti ? 0.65 : 0.35,
+            sheenColor: new THREE.Color(isCrimsonDhoti ? 0xe0aa38 : 0x94a3b8),
+          });
+        }
+        if (name === 'Red_Dark' || name === 'White') {
+          return new THREE.MeshPhysicalMaterial({
+            color: name === 'White' ? 0x262930 : 0x1a1716,
+            roughness: 0.54,
+            metalness: 0.26,
+            bumpMap: brushedTex,
+            bumpScale: 0.008,
+          });
+        }
+        return new THREE.MeshPhysicalMaterial({
+          color: 0x17181f,
+          roughness: 0.75,
+        });
+      });
+      obj.material = Array.isArray(obj.material) ? mapped : mapped[0];
+    });
+
+    this.group.add(this.gltfRoot);
+
+    this.gltfMixer = new THREE.AnimationMixer(this.gltfRoot);
+    for (const clip of cloned.clips) {
+      const action = this.gltfMixer.clipAction(clip);
+      this.gltfActions.set(clip.name, action);
+    }
+
+    // Build optional ink-outline SkinnedMesh clones on the Quaternius meshes
+    if (this.inkOutlineMat) {
+      this.gltfRoot.traverse((obj) => {
+        if (obj instanceof THREE.SkinnedMesh && obj.parent && !obj.userData?.isInkOutline) {
+          const outline = new THREE.SkinnedMesh(obj.geometry, this.inkOutlineMat!);
+          outline.bind(obj.skeleton, obj.bindMatrix);
+          outline.position.copy(obj.position);
+          outline.rotation.copy(obj.rotation);
+          outline.scale.copy(obj.scale);
+          outline.castShadow = false;
+          outline.receiveShadow = false;
+          outline.visible = this.inkOutlineEnabled;
+          outline.userData.isInkOutline = true;
+          obj.parent.add(outline);
+          this.gltfInkOutlines.push(outline);
+        }
+      });
+    }
+  }
+
+  /** Build inverted-hull ink outline sibling meshes for both static parts and SkinnedMesh. */
+  private initInkOutlines(initialEnabled: boolean): void {
+    const skipRoots = new Set<THREE.Object3D>([
+      this.blockShield,
+      this.slashArc,
+      this.awakenGroup,
+      this.groundRing,
+      this.afterimageGroup,
+      this.contactShadow,
+      ...this.jetFlames,
+      ...(this.asuraSpectralGroup ? [this.asuraSpectralGroup] : []),
+    ]);
+
+    const targets: THREE.Mesh[] = [];
+    const visit = (obj: THREE.Object3D) => {
+      if (skipRoots.has(obj) || obj.userData?.isInkOutline) return;
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const hasTransparentOrAdd = mats.some(
+          (m) => (m as THREE.Material & { transparent?: boolean }).transparent ||
+                 m.blending === THREE.AdditiveBlending
+        );
+        if (!hasTransparentOrAdd) {
+          targets.push(obj);
+        }
+      }
+      for (const child of obj.children) visit(child);
+    };
+    visit(this.group);
+
+    this.inkOutlineMat = new THREE.MeshBasicMaterial({
+      color: 0x05060a,
+      side: THREE.BackSide,
+    });
+    this.inkOutlineMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\n  transformed += normalize(objectNormal) * 0.022;'
+      );
+    };
+
+    for (const src of targets) {
+      if (!src.parent) continue;
+      let outlineMesh: THREE.Mesh;
+      if (src instanceof THREE.SkinnedMesh) {
+        const skinnedOutline = new THREE.SkinnedMesh(src.geometry, this.inkOutlineMat);
+        skinnedOutline.bind(src.skeleton, src.bindMatrix);
+        outlineMesh = skinnedOutline;
+      } else {
+        outlineMesh = new THREE.Mesh(src.geometry, this.inkOutlineMat);
+      }
+      outlineMesh.position.copy(src.position);
+      outlineMesh.rotation.copy(src.rotation);
+      outlineMesh.scale.copy(src.scale);
+      outlineMesh.castShadow = false;
+      outlineMesh.receiveShadow = false;
+      outlineMesh.visible = initialEnabled;
+      outlineMesh.userData.isInkOutline = true;
+      outlineMesh.userData.sourceMesh = src;
+      src.parent.add(outlineMesh);
+      this.inkOutlineMeshes.push(outlineMesh);
+    }
+  }
+
+  public setInkOutline(enabled: boolean): void {
+    this.inkOutlineEnabled = enabled;
+    const hiddenSet = this.gltfRoot
+      ? new Set<THREE.Object3D>([
+          ...this.proceduralHiddenParts,
+          ...(this.proceduralSkinnedMesh ? [this.proceduralSkinnedMesh] : []),
+        ])
+      : null;
+    for (const m of this.inkOutlineMeshes) {
+      const src = m.userData?.sourceMesh as THREE.Object3D | undefined;
+      if (hiddenSet && src && hiddenSet.has(src)) {
+        m.visible = false;
+      } else {
+        m.visible = enabled;
+      }
+    }
+    for (const m of this.gltfInkOutlines) {
+      m.visible = enabled;
+    }
   }
 
   /**
@@ -2014,7 +2503,7 @@ export class FighterModel3D {
    * Everything is additive & translucent so the warrior's body & weapon stay 100% visible.
    */
   private initEnergySystem(build: FighterBuild, elemColor: string): void {
-    const color = new THREE.Color(AURA_COLOR[build.aura] ?? elemColor);
+    const color = new THREE.Color(elemColor);
 
     // ---- Ground chakra / energy ring (flat on the floor beneath the fighter) ----
     this.groundRing = new THREE.Group();
@@ -2052,13 +2541,12 @@ export class FighterModel3D {
     for (let i = 0; i < wispCount; i++) {
       const ang = (i / wispCount) * Math.PI * 2;
       const radius = 0.55 + Math.random() * 0.55;
-      const baseY = 0.02 + Math.random() * 0.6;
+      const baseY = 0.08 + Math.random() * 0.45;
       const mesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.018, 0.0, 0.5 + Math.random() * 0.5, 6),
+        new THREE.ConeGeometry(0.018, 0.24 + Math.random() * 0.22, 5),
         wispMat
       );
       mesh.position.set(Math.cos(ang) * radius, baseY, Math.sin(ang) * radius);
-      mesh.rotation.x = -Math.PI * 0.5;
       mesh.scale.y = 0.5 + Math.random() * 0.5;
       this.group.add(mesh);
       this.energyWisps.push({
@@ -2098,121 +2586,8 @@ export class FighterModel3D {
     this.group.add(this.afterimageGroup);
   }
 
-  /** Spawn a procedural additive slash ribbon at the weapon tip using TubeGeometry, fading out quickly. */
-  private spawnSlashRibbon(swing: number, facing: 1 | -1): void {
-    if (!this.weaponMainMesh) return;
-    const worldPos = new THREE.Vector3();
-    const source = this.weaponTipAnchor ?? this.weaponMainMesh;
-    source.getWorldPosition(worldPos);
-    const localPos = this.group.worldToLocal(worldPos.clone());
-    const length = 0.7 + swing * 0.9;
-    const points = [
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(Math.sin(swing * Math.PI) * 0.35 * facing, -length, 0),
-    ];
-    const ribbon = new THREE.Mesh(
-      new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 8, 0.025, 6, false),
-      new THREE.MeshBasicMaterial({
-        color: this.build.colors.glow,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      })
-    );
-    ribbon.position.copy(localPos);
-    ribbon.rotation.z = (swing * Math.PI * 0.4) * facing;
-    ribbon.lookAt(new THREE.Vector3(0, -1, 0));
-    this.group.add(ribbon);
-    this.slashRibbons.push({ mesh: ribbon, life: 0, maxLife: 0.22 });
-  }
-
-  /** Spawn a burst of additive impact sparks at the weapon tip on the Active Strike frame. */
-  private spawnImpactSparks(count: number, color: string): void {
-    if (!this.weaponMainMesh) return;
-    const worldPos = new THREE.Vector3();
-    const source = this.weaponTipAnchor ?? this.weaponMainMesh;
-    source.getWorldPosition(worldPos);
-    const localPos = this.group.worldToLocal(worldPos.clone());
-    const sparkMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 1,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 0.15 + Math.random() * 0.25;
-      const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.035, 1), sparkMat);
-      mesh.position.copy(localPos);
-      this.group.add(mesh);
-      this.impactSparks.push({
-        mesh,
-        life: 0,
-        maxLife: 0.28 + Math.random() * 0.18,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 0.12,
-        vz: (Math.random() - 0.5) * 0.1,
-      });
-    }
-  }
-
-  /** Update slash ribbons / impact sparks each frame. Call from BattleRenderer render loop. */
-  public syncVFX(dt: number): void {
-    this.ribbonSpawnTimer += dt;
-    for (let i = this.slashRibbons.length - 1; i >= 0; i--) {
-      const r = this.slashRibbons[i];
-      r.life += dt;
-      const t = r.life / r.maxLife;
-      r.mesh.scale.set(1, 1 - t, 1);
-      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t);
-      if (r.life >= r.maxLife) {
-        this.group.remove(r.mesh);
-        r.mesh.geometry.dispose();
-        (r.mesh.material as THREE.Material).dispose();
-        this.slashRibbons.splice(i, 1);
-      }
-    }
-    for (let i = this.impactSparks.length - 1; i >= 0; i--) {
-      const s = this.impactSparks[i];
-      s.life += dt;
-      const t = s.life / s.maxLife;
-      s.mesh.position.x += s.vx;
-      s.mesh.position.y += s.vy;
-      s.mesh.position.z += s.vz;
-      s.vy += 0.25 * dt; // gravity
-      (s.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - t;
-      s.mesh.scale.setScalar(1 - t * 0.7);
-      if (s.life >= s.maxLife) {
-        this.group.remove(s.mesh);
-        s.mesh.geometry.dispose();
-        (s.mesh.material as THREE.Material).dispose();
-        this.impactSparks.splice(i, 1);
-      }
-    }
-  }
-
-  /** Weapon-specific impact spark color/count for the Active Strike frame. */
-  private weaponSparkColor(): { color: string; count: number } | null {
-    const wpn = this.build.weapon;
-    const sparkMap: Record<string, { color: string; count: number }> = {
-      colossal_greatsword: { color: '#00f0ff', count: 18 },
-      twin_daggers: { color: '#ff00ff', count: 10 },
-      bagh_nakh: { color: '#ff9e00', count: 12 },
-      sudarshana_chakram: { color: '#ffd166', count: 14 },
-      colossal_gada: { color: '#ffd166', count: 22 },
-      rocket_hammer: { color: '#00f0ff', count: 20 },
-      vajra_trishul: { color: '#00f0ff', count: 16 },
-      urumi_whip: { color: '#ff00ff', count: 14 },
-      grappling_chain: { color: '#00f0ff', count: 10 },
-      cyber_railgun: { color: '#ff00ff', count: 12 },
-      gandiva_bow: { color: '#ffd166', count: 10 },
-      tower_shield: { color: '#00f0ff', count: 14 },
-    };
-    return sparkMap[wpn] ?? null;
-  }
+  /** Update per-model VFX tick (kept for BattleRenderer compatibility; swings use natural weapon motion). */
+  public syncVFX(_dt: number): void {}
 
   public updatePose(pose: FighterPose3D): void {
     const role = ROLES[this.build.role];
@@ -2226,27 +2601,17 @@ export class FighterModel3D {
       attackProgress = 0,
       attackPhase = 'none',
       attackVariant = 'neutral_1',
-      awakening = false,
-      hitFlash = 0,
-      blocking = false,
-      counterStance = false,
       grounded = true,
     } = pose;
 
-    // Track current attack phase for slash-ribbon VFX sync
-    const phaseChanged = this.curAttackPhase !== attackPhase;
-    this.curAttackPhase = attackPhase;
-
-    // Fighters render slightly in front of platforms/background (z = 0.4) so
-    // platform edges never slice through the chest or head when standing on them.
-    // FOOT_LIFT raises the model so boot soles (which hang ~0.21 below origin) sit on the surface.
-    const FOOT_LIFT = 0.24;
-    this.group.position.set(x, y + FOOT_LIFT, 0.4);
+    // Fighters render at z = 0.4 cleanly in front of one-way platforms (z <= -0.05) so jumping
+    // through platforms never slices the chest/head; exact pelvisY ground clamping anchors soles on y.
+    this.group.position.set(x, y, 0.4);
     this.group.rotation.y = facing === 1 ? Math.PI * 0.4 : -Math.PI * 0.4;
 
     // Anchor contact shadow to the surface under the feet (floor when airborne, deck/platform when grounded)
     const surfaceY = grounded ? y : 0;
-    this.contactShadow.position.y = surfaceY - (y + FOOT_LIFT) + 0.015;
+    this.contactShadow.position.y = surfaceY - y + 0.008;
     const groundOffset = Math.max(0, y);
     const shadowScale = Math.max(0.42, 1 - groundOffset * 0.12);
     this.contactShadow.scale.set(shadowScale, shadowScale, 1);
@@ -2254,23 +2619,34 @@ export class FighterModel3D {
       0.18,
       0.85 - groundOffset * 0.16
     );
-    // Keep the aura ring hugging the lifted feet
-    this.groundRing.position.y = -FOOT_LIFT;
+    // Keep the aura ring flush on the ground plane beneath feet
+    this.groundRing.position.y = 0.012;
 
     const floatOffset = role.silhouette.floatOffset > 0 ? Math.sin(animTime * 3.5) * 0.14 + 0.18 : 0;
+    const wpn = this.build.weapon;
+    const isHeavyMace = wpn === 'rocket_hammer' || wpn === 'colossal_gada';
+    const isHeavyWpn = wpn === 'colossal_greatsword' || isHeavyMace;
+    const isDualWpn = wpn === 'twin_daggers' || wpn === 'bagh_nakh';
 
-    let pelvisY = legLen * 1.7 + floatOffset;
-    let torsoX = 0.22;
-    let torsoY = 0.36;
-    let headX = -0.12;
+    // When CC0 Quaternius glTF base is active, evaluate skeletal animation, clamp soles flush
+    // on surface, and lock procedural armor/weapon/cape overlays directly onto its bones.
+    if (this.gltfRoot && this.gltfMixer && this.gltfBones.size > 0) {
+      this.updateGltfPose(pose, floatOffset);
+      return;
+    }
 
-    // Wide Grounded Martial-Arts Combat Stance Legs
-    let hipRX = -0.68;
-    let hipRZ = -0.17;
-    let kneeRX = 1.02;
-    let hipLX = 0.66;
-    let hipLZ = 0.17;
-    let kneeLX = 0.68;
+    let pelvisY = legLen * 1.76 + floatOffset;
+    let torsoX = 0.2;
+    let torsoY = 0.34;
+    let headX = -0.1;
+
+    // Wide Grounded Martial-Arts Combat Stance Legs (both feet firmly planted)
+    let hipRX = -0.52;
+    let hipRZ = -0.16;
+    let kneeRX = 0.68;
+    let hipLX = 0.38;
+    let hipLZ = 0.16;
+    let kneeLX = 0.14;
 
     // Body mechanics for weighty attacks: hip yaw + root lunge (forward drive)
     let pelvisYaw = 0;   // hips fire first, torso whips after (applied to pelvis.rotation.y)
@@ -2282,11 +2658,6 @@ export class FighterModel3D {
     let shLX = -1.32;
     let shLZ = 0.18;
     let elLX = -1.62;
-
-    const wpn = this.build.weapon;
-    const isHeavyMace = wpn === 'rocket_hammer' || wpn === 'colossal_gada';
-    const isHeavyWpn = wpn === 'colossal_greatsword' || isHeavyMace;
-    const isDualWpn = wpn === 'twin_daggers' || wpn === 'bagh_nakh';
 
     if (anim === 'idle') {
       const b = Math.sin(animTime * 3.5);
@@ -2337,17 +2708,17 @@ export class FighterModel3D {
         shLX = -1.32;
         elLX = -1.6;
       } else if (isDualWpn || this.build.role === 'kalari_assassin') {
-        // Extra low agile crouched martial prowler stance
-        pelvisY -= 0.12;
-        torsoX = 0.3;
-        hipRX = -0.78;
-        kneeRX = 1.16;
-        hipLX = 0.72;
-        kneeLX = 0.76;
-        shRX = -0.92 + b * 0.06;
-        elRX = -1.15;
-        shLX = -1.32 - b * 0.06;
-        elLX = -1.58;
+        // Extra low agile crouched martial prowler stance (both feet grounded)
+        pelvisY -= 0.14;
+        torsoX = 0.28;
+        hipRX = -0.68;
+        kneeRX = 0.96;
+        hipLX = 0.44;
+        kneeLX = 0.14;
+        shRX = -0.82 + b * 0.05;
+        elRX = -0.78;
+        shLX = -1.18 - b * 0.05;
+        elLX = -1.24;
       } else {
         shRX = -0.82 + b * 0.06;
         shLX = -1.32 - b * 0.05;
@@ -2430,6 +2801,17 @@ export class FighterModel3D {
       } else if (attackPhase === 'recovery') {
         phase = 'recovery';
         phaseProg = Math.max(0, Math.min(1, (attackProgress - 0.7) / 0.3));
+      } else if (attackProgress > 0) {
+        if (attackProgress < 0.3) {
+          phase = 'windup';
+          phaseProg = attackProgress / 0.3;
+        } else if (attackProgress < 0.7) {
+          phase = 'active';
+          phaseProg = (attackProgress - 0.3) / 0.4;
+        } else {
+          phase = 'recovery';
+          phaseProg = Math.min(1, (attackProgress - 0.7) / 0.3);
+        }
       }
       const isW = phase === 'windup';  // winding up
       const isA = phase === 'active';  // striking
@@ -2437,18 +2819,6 @@ export class FighterModel3D {
       const p = isW ? easeInQuad(phaseProg) : isA ? easeOutCubic(phaseProg) : smoothstep(phaseProg);
       const swing = Math.sin(p * Math.PI);   // 0 -> 1 -> 0 across a phase
       const easeOut = easeOutCubic(p);       // fast finish
-
-      // Slash ribbons + impact sparks: spawn on active entry + periodically during active strikes
-      if (isA && phaseChanged) {
-        this.spawnSlashRibbon(swing, facing);
-        // Weapon-specific impact sparks at the Active Strike frame
-        const wpnSpark = this.weaponSparkColor();
-        if (wpnSpark) {
-          this.spawnImpactSparks(wpnSpark.count, wpnSpark.color);
-        }
-      } else if (isA && Math.floor(animTime * 30) % 4 === 0) {
-        this.spawnSlashRibbon(swing, facing);
-      }
 
       // Per-weapon weapon-mesh animation (applied after the switch)
       let wSpinY = 0;
@@ -2477,12 +2847,12 @@ export class FighterModel3D {
         } else if (isA) {
           torsoX = 0.62 * p;                  // torso snaps forward ~35° into slam
           headX = -0.25 * p;                  // head snaps forward with torso
-          shRX = -2.95 + 3.6 * p;             // crushing vertical downward slam
+          shRX = -2.95 + 3.25 * p;            // crushing vertical downward slam
           elRX = -0.20;
           shLX = shRX + 0.14;
           elLX = -0.30;
-          wRotZ = -1.4 + 3.0 * p;             // blade comes down vertical
-          wBopY = -0.65 * easeOut;            // blade embeds into floor
+          wRotZ = -1.4 + 2.35 * p;            // blade strikes down to ground level cleanly
+          wBopY = -0.16 * easeOut;            // kiss surface without burying underground
           kneeRX = 1.02 + 0.2 * p;
           kneeLX = 0.68 + 0.2 * p;
         } else {
@@ -2670,8 +3040,8 @@ export class FighterModel3D {
           elRX = -1.7;
           shLX = -1.1;
           elLX = -1.55;
-          wRotZ = 2.2 - p * 4.4;              // mace head crashes to floor
-          wBopY = 0.45 - p * 0.9;             // ground-shake slam
+          wRotZ = 2.2 - p * 3.9;              // mace head crashes down cleanly
+          wBopY = Math.max(-0.18, 0.45 - p * 0.62); // ground-shake slam without burying head in floor
           kneeRX = 1.17 + p * 0.2;
           kneeLX = 0.83 + p * 0.2;
         } else {
@@ -2824,7 +3194,7 @@ export class FighterModel3D {
           elRX = yank ? -1.85 : -0.12;        // arms brace against the yank
           shLX = yank ? -0.95 : -1.15;
           elLX = yank ? -1.5 : -1.55;
-          wBopY = yank ? -0.35 : 0;
+          wBopY = yank ? -0.18 : 0;
         } else {
           const r = 1 - p;
           torsoX = 0.38 * r;
@@ -3047,6 +3417,21 @@ export class FighterModel3D {
       kneeLX = 1.5;
     }
 
+    // Prevent boot soles/toes from ever sinking through the floor or floating off it when grounded.
+    const minBootY = this.computeLowestBootY(legLen, hipRX, hipRZ, kneeRX, hipLX, hipLZ, kneeLX);
+    const isJumpingOrFalling = anim === 'jump' || anim === 'fall' || !grounded;
+    if (isJumpingOrFalling) {
+      // Mid-air poses still clamp against the world floor plane (y = 0)
+      pelvisY = Math.max(pelvisY, -y - minBootY + floatOffset);
+    } else {
+      // Grounded stances & attacks keep the lowest boot sole flush ON y (plus any intentional hover/leap)
+      const exactRestY = floatOffset - minBootY;
+      pelvisY =
+        anim === 'idle' || anim === 'walk' || anim === 'run' || anim === 'crouch' || anim === 'block' || anim === 'victory' || anim === 'hit' || anim === 'defeat' || anim === 'dash'
+          ? Math.max(exactRestY, pelvisY < exactRestY ? exactRestY : Math.min(pelvisY, exactRestY + 0.08))
+          : Math.max(pelvisY, exactRestY);
+    }
+
     this.pelvis.position.y = pelvisY;
     this.pelvis.rotation.y = pelvisYaw;
     this.pelvis.position.x = rootLungeX * 0.35;  // partial root drive (hips follow torso)
@@ -3096,25 +3481,383 @@ export class FighterModel3D {
     }
 
     // Multi-segment physics-driven cloth cape / scarf flutter
+    this.updateSharedPostPoseFx(pose, torsoX, pelvisY);
+
+    // Mirror the posed joint Groups onto the skinned body's bones (after ALL joint
+    // transforms for this frame are final).
+    this.syncSkinnedBones();
+  }
+
+  /** Evaluates Quaternius glTF clip, clamps boot soles flush to floor, and syncs procedural armor onto bones. */
+  private updateGltfPose(pose: FighterPose3D, floatOffset: number): void {
+    const gltfRoot = this.gltfRoot!;
+    const mixer = this.gltfMixer!;
+    const {
+      anim,
+      animTime,
+      attackProgress = 0,
+      attackPhase = 'none',
+      grounded = true,
+      y,
+    } = pose;
+    const wpn = this.build.weapon;
+
+    let clipName = 'Idle_Sword';
+    let loopMode = true;
+    let speed = 1;
+    if (anim === 'idle') {
+      clipName =
+        wpn === 'cyber_railgun' || wpn === 'gandiva_bow'
+          ? 'Idle_Gun_Pointing'
+          : this.build.role === 'arcane_weaver'
+          ? 'Idle'
+          : 'Idle_Sword';
+    } else if (anim === 'walk') {
+      clipName = 'Walk';
+      speed = 1.15;
+    } else if (anim === 'run' || anim === 'dash') {
+      clipName = 'Run';
+      speed = anim === 'dash' ? 1.5 : 1.05;
+    } else if (anim === 'attack') {
+      clipName =
+        wpn === 'cyber_railgun'
+          ? 'Gun_Shoot'
+          : wpn === 'bagh_nakh'
+          ? 'Punch_Right'
+          : 'Sword_Slash';
+      loopMode = false;
+    } else if (anim === 'kick') {
+      clipName = 'Kick_Right';
+      loopMode = false;
+    } else if (anim === 'special') {
+      clipName = this.build.role === 'arcane_weaver' ? 'Wave' : 'Sword_Slash';
+    } else if (anim === 'block') {
+      clipName = 'Idle_Sword';
+    } else if (anim === 'hit') {
+      clipName = 'HitRecieve';
+      loopMode = false;
+    } else if (anim === 'victory') {
+      clipName = 'Wave';
+    } else if (anim === 'defeat') {
+      clipName = 'Death';
+      loopMode = false;
+    } else if (anim === 'jump' || anim === 'fall' || anim === 'crouch') {
+      clipName = 'Idle_Neutral';
+    }
+
+    const action = this.gltfActions.get(clipName) ?? this.gltfActions.get('Idle_Sword') ?? this.gltfActions.values().next().value;
+    if (action) {
+      if (this.gltfActiveAction !== action) {
+        if (this.gltfActiveAction) this.gltfActiveAction.stop();
+        action.reset();
+        action.setEffectiveWeight(1);
+        action.play();
+        this.gltfActiveAction = action;
+      }
+      const dur = Math.max(0.05, action.getClip().duration);
+      const t = loopMode
+        ? (animTime * speed) % dur
+        : anim === 'defeat'
+        ? dur * 0.92
+        : Math.min(dur * 0.99, attackProgress * dur);
+      action.time = t;
+      mixer.update(0);
+    }
+
+    // Clamp boot soles strictly to surface y = 0 (no sinking or hover gaps)
+    gltfRoot.position.set(0, 0, 0);
+    this.group.updateMatrixWorld(true);
+    _mGroupInv.copy(this.group.matrixWorld).invert();
+
+    const getBone = (name: string): THREE.Bone | undefined =>
+      this.gltfBones.get(name) ?? this.gltfBones.get(name.replace(/\./g, ''));
+
+    const boneLocalPos = (name: string, out: THREE.Vector3): THREE.Vector3 => {
+      const b = getBone(name);
+      if (b) b.getWorldPosition(out);
+      else out.set(0, 0, 0);
+      return out.applyMatrix4(_mGroupInv);
+    };
+
+    const footL = boneLocalPos('Foot.L', _vA);
+    const footR = boneLocalPos('Foot.R', _vB);
+    const soleDrop = 0.0244 * this.gltfScale;
+    const minFootLocalY = Math.min(footL.y, footR.y) - soleDrop;
+    const isJumpingOrFalling = anim === 'jump' || anim === 'fall' || !grounded;
+    if (isJumpingOrFalling) {
+      gltfRoot.position.y = Math.max(0, -y - minFootLocalY + floatOffset);
+    } else {
+      gltfRoot.position.y = floatOffset - minFootLocalY;
+    }
+    this.group.updateMatrixWorld(true);
+    _mGroupInv.copy(this.group.matrixWorld).invert();
+
+    // Sync armor & weapon pivots onto Quaternius bone world transforms
+    const pHips = boneLocalPos('Hips', new THREE.Vector3());
+    const pAbd = boneLocalPos('Abdomen', new THREE.Vector3());
+    const pNeck = boneLocalPos('Neck', new THREE.Vector3());
+    const pHead = boneLocalPos('Head', new THREE.Vector3());
+    const pShL = boneLocalPos('Shoulder.L', new THREE.Vector3());
+    const pShR = boneLocalPos('Shoulder.R', new THREE.Vector3());
+    const pUpArmR = boneLocalPos('UpperArm.R', new THREE.Vector3());
+    const pLoArmR = boneLocalPos('LowerArm.R', new THREE.Vector3());
+    const pWristR = boneLocalPos('Wrist.R', new THREE.Vector3());
+    const pMid1R = boneLocalPos('Middle1.R', new THREE.Vector3());
+    const pMid2R = boneLocalPos('Middle2.R', new THREE.Vector3());
+    const pHandR = pMid1R.clone().lerp(pMid2R, 0.35);
+    const pUpArmL = boneLocalPos('UpperArm.L', new THREE.Vector3());
+    const pLoArmL = boneLocalPos('LowerArm.L', new THREE.Vector3());
+    const pWristL = boneLocalPos('Wrist.L', new THREE.Vector3());
+    const pMid1L = boneLocalPos('Middle1.L', new THREE.Vector3());
+    const pMid2L = boneLocalPos('Middle2.L', new THREE.Vector3());
+    const pHandL = pMid1L.clone().lerp(pMid2L, 0.35);
+    const pHipR = boneLocalPos('UpperLeg.R', new THREE.Vector3());
+    const pKneeR = boneLocalPos('LowerLeg.R', new THREE.Vector3());
+    const pFootR = boneLocalPos('Foot.R', new THREE.Vector3());
+    const pHipL = boneLocalPos('UpperLeg.L', new THREE.Vector3());
+    const pKneeL = boneLocalPos('LowerLeg.L', new THREE.Vector3());
+    const pFootL = boneLocalPos('Foot.L', new THREE.Vector3());
+
+    const torsoXVec = _vC.subVectors(pShL, pShR).normalize();
+    const torsoUp = _vD.subVectors(pNeck, pAbd).normalize();
+    const torsoFwd = new THREE.Vector3().crossVectors(torsoXVec, torsoUp);
+    if (torsoFwd.lengthSq() < 1e-5) torsoFwd.set(0, 0, 1);
+    torsoFwd.normalize();
+
+    const placeBasis = (
+      joint: THREE.Group,
+      originLocal: THREE.Vector3,
+      upAxisLocal: THREE.Vector3,
+      fwdHintLocal: THREE.Vector3
+    ) => {
+      _yAxis.copy(upAxisLocal).normalize();
+      _zAxis.copy(fwdHintLocal);
+      _xAxis.crossVectors(_yAxis, _zAxis);
+      if (_xAxis.lengthSq() < 1e-5) _xAxis.set(1, 0, 0);
+      _xAxis.normalize();
+      _zAxis.crossVectors(_xAxis, _yAxis).normalize();
+      _mTarget.makeBasis(_xAxis, _yAxis, _zAxis);
+      _mTarget.setPosition(originLocal);
+
+      _mWorldTarget.multiplyMatrices(this.group.matrixWorld, _mTarget);
+      if (joint.parent) {
+        _mParentInv.copy(joint.parent.matrixWorld).invert();
+        _mLocal.multiplyMatrices(_mParentInv, _mWorldTarget);
+      } else {
+        _mLocal.copy(_mTarget);
+      }
+      _mLocal.decompose(joint.position, joint.quaternion, _sTemp);
+      joint.updateMatrixWorld(false);
+    };
+
+    // Limb basis helper where -Y points from startBone -> endBone
+    const downDir = new THREE.Vector3();
+    const placeDownLimb = (
+      joint: THREE.Group,
+      pStart: THREE.Vector3,
+      pEnd: THREE.Vector3,
+      fwdHint: THREE.Vector3
+    ) => {
+      downDir.subVectors(pStart, pEnd); // +Y = pStart - pEnd so -Y = pEnd - pStart
+      placeBasis(joint, pStart, downDir, fwdHint);
+    };
+
+    placeBasis(this.pelvis, pHips, torsoUp, torsoFwd);
+    placeBasis(this.torsoPivot, pAbd, torsoUp, torsoFwd);
+
+    // Sync Head directly with Head bone world matrix so visors/crowns/horns follow nods & turns
+    const headBone = this.gltfBones.get('Head');
+    if (headBone && this.torsoPivot) {
+      const hOrigin = pHead.clone().addScaledVector(torsoUp, -0.05 * this.gltfScale);
+      const qHeadWorld = headBone.getWorldQuaternion(new THREE.Quaternion());
+      const headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(qHeadWorld).transformDirection(_mGroupInv).normalize();
+      const headFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(qHeadWorld).transformDirection(_mGroupInv).normalize();
+      placeBasis(this.headPivot, hOrigin, headUp, headFwd);
+    }
+
+    // Anchor shoulder pauldrons slightly upright blended between torsoUp and upperArm so they
+    // drape smoothly over the deltoids instead of pitching sharply behind the neck on arm bends.
+    const armUpBlendR = _vA.subVectors(pUpArmR, pLoArmR).normalize().lerp(torsoUp, 0.45).normalize();
+    const armUpBlendL = _vB.subVectors(pUpArmL, pLoArmL).normalize().lerp(torsoUp, 0.45).normalize();
+    placeBasis(this.shoulderR, pUpArmR, armUpBlendR, torsoFwd);
+    placeDownLimb(this.elbowR, pLoArmR, pWristR, torsoFwd);
+    placeDownLimb(this.weaponMountR, pHandR, pHandR.clone().addScaledVector(downDir.subVectors(pLoArmR, pWristR), -1), torsoFwd);
+
+    placeBasis(this.shoulderL, pUpArmL, armUpBlendL, torsoFwd);
+    placeDownLimb(this.elbowL, pLoArmL, pWristL, torsoFwd);
+    placeDownLimb(this.weaponMountL, pHandL, pHandL.clone().addScaledVector(downDir.subVectors(pLoArmL, pWristL), -1), torsoFwd);
+
+    placeDownLimb(this.hipR, pHipR, pKneeR, torsoFwd);
+    placeDownLimb(this.kneeR, pKneeR, pFootR, torsoFwd);
+    placeDownLimb(this.hipL, pHipL, pKneeL, torsoFwd);
+    placeDownLimb(this.kneeL, pKneeL, pFootL, torsoFwd);
+
+    // Match ALL armor layer dimensions directly to the bulked skeleton multipliers (width, depth, muscleThick)
+    const torsoLen = Math.max(0.25, pAbd.distanceTo(pNeck));
+    const upperArmLenR = Math.max(0.12, pUpArmR.distanceTo(pLoArmR));
+    const foreArmLenR = Math.max(0.12, pLoArmR.distanceTo(pWristR));
+    const upperArmLenL = Math.max(0.12, pUpArmL.distanceTo(pLoArmL));
+    const foreArmLenL = Math.max(0.12, pLoArmL.distanceTo(pWristL));
+    const thighLen = Math.max(0.2, pHipR.distanceTo(pKneeR));
+    const shinLen = Math.max(0.2, pKneeR.distanceTo(pFootR));
+
+    const torsoS = torsoLen / this.torsoH;
+    const torsoBoneBulge = this.gltfMuscleThick * 1.06;
+    // Scale armor layers cleanly OUTSIDE the bulked Quaternius skeleton mesh (not buried inside!)
+    const chestW = Math.max(
+      1.08,
+      (0.215 * this.gltfScale * this.gltfWidthStretch * torsoBoneBulge) /
+        (0.31 * this.roleSilhouetteScale.shoulderW)
+    );
+    const hipW = Math.max(
+      1.1,
+      (0.192 * this.gltfScale * this.gltfWidthStretch * torsoBoneBulge) /
+        (0.24 * this.roleSilhouetteScale.torsoW)
+    );
+    const chestD = Math.max(
+      1.16,
+      (0.172 * this.gltfScale * this.gltfDepthStretch * torsoBoneBulge) / 0.21
+    );
+    const limbScale =
+      this.gltfScale * Math.max(this.gltfWidthStretch, this.gltfDepthStretch) * this.gltfMuscleThick;
+    const armW = Math.max(1.12, (limbScale * 0.76) / this.roleSilhouetteScale.armT);
+    const legW = Math.max(1.1, (limbScale * 0.74) / this.roleSilhouetteScale.legT);
+    if (this.pelvisArmorGroup) this.pelvisArmorGroup.scale.set(hipW, torsoS, chestD);
+    if (this.torsoArmorGroup) this.torsoArmorGroup.scale.set(chestW, torsoS * 1.04, chestD);
+    if (this.shoulderCapGroupR) {
+      this.shoulderCapGroupR.scale.set(
+        Math.max(1.04, Math.min(1.42, (upperArmLenR / 0.48) * 1.48 * this.gltfMuscleThick)),
+        Math.max(0.92, Math.min(1.24, (upperArmLenR / 0.48) * 1.38)),
+        Math.max(1.0, Math.min(1.36, (upperArmLenR / 0.48) * 1.44 * this.gltfMuscleThick))
+      );
+    }
+    if (this.shoulderCapGroupL) {
+      this.shoulderCapGroupL.scale.setScalar(
+        Math.max(0.94, Math.min(1.22, (upperArmLenL / 0.48) * 1.36 * (this.gltfMuscleThick * 0.96)))
+      );
+    }
+    if (this.elbowArmorGroupR) this.elbowArmorGroupR.scale.set(armW, foreArmLenR / 0.46, armW * 1.04);
+    if (this.elbowArmorGroupL) this.elbowArmorGroupL.scale.set(armW, foreArmLenL / 0.46, armW * 1.04);
+    if (this.hipArmorGroupR) this.hipArmorGroupR.scale.set(legW * 1.04, thighLen / this.legLen, legW * 1.04);
+    if (this.hipArmorGroupL) this.hipArmorGroupL.scale.set(legW * 1.04, thighLen / this.legLen, legW * 1.04);
+    if (this.kneeArmorGroupR) this.kneeArmorGroupR.scale.set(legW * 1.04, (shinLen / this.legLen) * 0.94, legW * 1.04);
+    if (this.kneeArmorGroupL) this.kneeArmorGroupL.scale.set(legW * 1.04, (shinLen / this.legLen) * 0.94, legW * 1.04);
+    this.capeGroup.position.set(0, torsoLen * 0.92, -0.125 * this.gltfScale * this.gltfDepthStretch);
+    this.slashArc.position.set(0.1, torsoLen * 0.65, 0.3);
+
+    // Exact in-hand grip placement & alignment per weapon type
+    if (wpn === 'sudarshana_chakram') {
+      const isWindup = attackPhase === 'windup';
+      const spinSpeed = isWindup ? 44 : anim === 'idle' || anim === 'run' ? 16 : 6;
+      this.weaponMainMesh.rotation.set(Math.PI * 0.28, animTime * spinSpeed, 0);
+      this.weaponMainMesh.position.set(-0.04, 0.14, 0.06);
+      if (this.chakramFinger) {
+        const bob = Math.sin(animTime * (isWindup ? 7 : 4)) * (isWindup ? 0.1 : 0.05);
+        this.chakramFinger.position.y = 0.28 + bob;
+      }
+      const wind = isWindup ? Math.min(1, attackProgress / 0.4) : 0;
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * (1 + wind * 0.4));
+    } else if (wpn === 'cyber_railgun') {
+      // Seat pistol grip inside palm & aim barrel downrange with scope upright
+      this.weaponMainMesh.rotation.set(0, -Math.PI * 0.5, -Math.PI * 0.5);
+      this.weaponMainMesh.position.set(0, -0.06, -0.14);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+    } else if (wpn === 'gandiva_bow') {
+      this.weaponMainMesh.rotation.set(-Math.PI * 0.5, 0, 0);
+      this.weaponMainMesh.position.set(0, 0.24, 0.02);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+    } else if (wpn === 'bagh_nakh') {
+      // Crossbar seated inside palm; curved claws extend forward over knuckles
+      this.weaponMainMesh.rotation.set(Math.PI * 0.48, Math.PI * 0.5, 0);
+      this.weaponMainMesh.position.set(0, 0.02, 0.04);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+      if (this.weaponOffMesh) {
+        this.weaponOffMesh.rotation.set(Math.PI * 0.48, Math.PI * 0.5, 0);
+        this.weaponOffMesh.position.set(0, 0.02, 0.04);
+        this.weaponOffMesh.scale.setScalar(this.weaponScale * 0.92);
+      }
+    } else if (wpn === 'twin_daggers') {
+      this.weaponMainMesh.rotation.set(Math.PI * 0.34, 0, 0);
+      this.weaponMainMesh.position.set(0, 0.12, 0);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+      if (this.weaponOffMesh) {
+        this.weaponOffMesh.rotation.set(Math.PI * 0.28, 0, 0);
+        this.weaponOffMesh.position.set(0, 0.12, 0);
+        this.weaponOffMesh.scale.setScalar(this.weaponScale * 0.92);
+      }
+    } else if (wpn === 'colossal_greatsword') {
+      this.weaponMainMesh.rotation.set(Math.PI * 0.16, 0, 0);
+      this.weaponMainMesh.position.set(0, 0.15, 0);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.9);
+    } else if (wpn === 'colossal_gada' || wpn === 'rocket_hammer') {
+      this.weaponMainMesh.rotation.set(Math.PI * 0.16, 0, 0);
+      this.weaponMainMesh.position.set(0, 0.22, 0);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.9);
+    } else if (wpn === 'vajra_trishul') {
+      this.weaponMainMesh.rotation.set(Math.PI * 0.32, 0, 0);
+      this.weaponMainMesh.position.set(0, 0.58, 0);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+    } else if (wpn === 'tower_shield') {
+      this.weaponMainMesh.rotation.set(Math.PI * 0.44, Math.PI * 0.5, 0);
+      this.weaponMainMesh.position.set(0, 0.08, 0.08);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+    } else {
+      this.weaponMainMesh.rotation.set(Math.PI * 0.34, 0, 0);
+      this.weaponMainMesh.position.set(0, 0.1, 0);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+    }
+
+    this.updateSharedPostPoseFx(pose, 0.12, pHips.y + gltfRoot.position.y);
+  }
+
+  private updateSharedPostPoseFx(pose: FighterPose3D, torsoX: number, pelvisY: number): void {
+    const legLen = this.legLen;
+    const {
+      x,
+      y,
+      facing,
+      anim,
+      animTime,
+      attackProgress = 0,
+      awakening = false,
+      hitFlash = 0,
+      blocking = false,
+      counterStance = false,
+    } = pose;
+
     const vxEst = (x - this.prevX) * facing;
     const vyEst = y - this.prevY;
     this.prevX = x;
     this.prevY = y;
 
     const windLift =
-      anim === 'dash' ? 0.65 : anim === 'run' ? 0.42 : anim === 'jump' ? 0.35 : Math.max(-0.2, Math.min(0.6, vxEst * 1.4 - vyEst * 0.8));
+      anim === 'dash' ? 0.55 : anim === 'run' ? 0.38 : anim === 'jump' ? 0.3 : Math.max(-0.1, Math.min(0.5, vxEst * 1.3 - vyEst * 0.7));
     if (this.capeSegments.length > 0) {
-      this.capeGroup.rotation.x = 0.08 + windLift * 0.45;
+      const backLeanComp = Math.max(0, -torsoX * 1.1);
+      const floorHoverLift = this.gltfRoot ? 0.0 : Math.max(0, 1.38 - (pelvisY + legLen * 0.15)) * 0.58;
+      const baseTilt = this.gltfRoot
+        ? Math.max(0.03, 0.04 + windLift * 0.28)
+        : Math.max(0.08, 0.06 + windLift * 0.38) + backLeanComp + floorHoverLift;
+      this.capeGroup.rotation.x = baseTilt;
       for (let idx = 0; idx < this.capeSegments.length; idx++) {
         const wave = Math.sin(animTime * (anim === 'run' || anim === 'dash' ? 13 : 5.5) - idx * 0.95);
-        this.capeSegments[idx].rotation.x = Math.max(0.02, windLift * 0.24 + wave * (0.1 + windLift * 0.14));
-        this.capeSegments[idx].rotation.z = Math.cos(animTime * 4.2 - idx * 0.8) * 0.05;
+        const drapeBias = this.gltfRoot ? (idx === 0 ? 0.06 : 0.01) : idx === 0 ? 0.12 : 0.04;
+        this.capeSegments[idx].rotation.x = Math.max(0.01, drapeBias + windLift * 0.14 + wave * (0.05 + windLift * 0.08) + floorHoverLift * 0.2);
+        this.capeSegments[idx].rotation.z = Math.cos(animTime * 4.2 - idx * 0.8) * 0.04;
       }
     } else {
-      this.capeGroup.rotation.x = anim === 'dash' || anim === 'run' ? 0.55 : 0.1 + Math.sin(animTime * 5) * 0.08;
+      this.capeGroup.rotation.x = anim === 'dash' || anim === 'run' ? 0.55 : 0.14 + Math.max(0, -torsoX * 1.1) + Math.sin(animTime * 5) * 0.08;
     }
 
-    // Role-Unique Dynamic Updates (Chakra Halo, Arcane Runes, Mecha Jets, Asura Awaken Extra Arms)
+    for (const h of this.hangingDetails) {
+      h.rotation.x = Math.max(-0.15, windLift * 0.45) + Math.sin(animTime * 4.5) * 0.08;
+      h.rotation.z = Math.cos(animTime * 3.4) * 0.07;
+    }
+
+    const pulse = (awakening ? 1.55 : 0.78) + Math.sin(animTime * 2.4) * 0.24;
+    for (const mat of this.emissiveMats) {
+      mat.emissiveIntensity = hitFlash > 0.2 ? 2.0 : pulse;
+    }
     if (this.maharathiHalo) {
       this.maharathiHalo.rotation.y = animTime * (awakening ? 3.2 : 1.1);
     }
@@ -3151,7 +3894,6 @@ export class FighterModel3D {
     // Anime energy aura: rising flame wisps, pulsing ground chakra ring, rim glow & afterimages
     const isAwake = awakening;
     const isDashing = anim === 'dash';
-    const isAttacking = anim === 'attack';
 
     // Ground chakra ring — rotates + pulses outward (yaw spin keeps it flat on the deck)
     if (this.groundRing) {
@@ -3184,9 +3926,9 @@ export class FighterModel3D {
       mat.opacity = isAwake ? 0.75 : isDashing ? 0.55 : 0.45;
     }
 
-    // Afterimage silhouettes during dash / attack — trail behind the fighter
+    // Afterimage silhouettes during dash only (attacks animate cleanly without ghost indicators)
     if (this.afterimageGroup) {
-      const showAfter = isDashing || (isAttacking && attackProgress > 0.2 && attackProgress < 0.75);
+      const showAfter = isDashing;
       this.afterimageGroup.visible = showAfter;
       if (showAfter) {
         // place afterimage slightly behind the fighter
@@ -3215,40 +3957,8 @@ export class FighterModel3D {
       }
     }
 
-    const showSlash =
-      anim === 'attack' &&
-      wpn !== 'cyber_railgun' &&
-      wpn !== 'gandiva_bow' &&
-      wpn !== 'grappling_chain' &&
-      attackProgress >= 0.2 &&
-      attackProgress <= 0.88;
-    this.slashArc.visible = showSlash;
-    if (showSlash) {
-      const p = (attackProgress - 0.2) / 0.68;
-      const slashMat = this.slashArc.material as THREE.MeshPhysicalMaterial;
-      slashMat.opacity = Math.sin(p * Math.PI) * 0.92;
-      if (wpn === 'urumi_whip') {
-        this.slashArc.rotation.set(Math.PI * 0.48, 0, p * Math.PI * 2);
-        this.slashArc.scale.set(1.45, 1.45, 1);
-      } else if (isDualWpn) {
-        const flip = Math.floor(attackProgress * 5) % 2 === 0 ? 0.65 : -0.65;
-        this.slashArc.rotation.set(flip, Math.PI * 0.5, -0.4 + p * 1.8);
-        this.slashArc.scale.set(0.75, 0.75, 1);
-      } else {
-        const rotZ =
-          attackVariant === 'low_sweep'
-            ? -0.9
-            : attackVariant === 'up_antier'
-            ? 0.9
-            : attackVariant === 'neutral_2'
-            ? 0.15
-            : -0.25;
-        const tiltX = attackVariant === 'neutral_2' || attackVariant === 'low_sweep' ? 1.15 : 0.25;
-        this.slashArc.rotation.set(tiltX, Math.PI * 0.5, rotZ + p * 1.45);
-        const scl = isHeavyWpn ? 1.35 : 0.9 + p * 0.35;
-        this.slashArc.scale.set(scl, scl, 1);
-      }
-    }
+    // Keep natural weapon swing animations free of geometric crescent arc indicators (matches kick)
+    this.slashArc.visible = false;
 
     this.blockShield.visible = blocking || counterStance;
     if (this.blockShield.visible) {
@@ -3260,9 +3970,43 @@ export class FighterModel3D {
       const pulse = 1 + Math.sin(animTime * 9) * 0.04;
       this.blockShield.scale.set(pulse, pulse, 1);
     }
+  }
 
-    // Mirror the posed joint Groups onto the skinned body's bones (after ALL joint
-    // transforms for this frame are final).
-    this.syncSkinnedBones();
+  public dispose(): void {
+    this.disposed = true;
+    this.gltfMixer?.stopAllAction();
+  }
+
+  /**
+   * Computes the lowest pelvis-relative Y coordinate across both boots (heel and toe)
+   * given hip and knee rotations, keeping soles flush on y = 0 without sinking or hovering.
+   */
+  private computeLowestBootY(
+    legLen: number,
+    hipRX: number,
+    hipRZ: number,
+    kneeRX: number,
+    hipLX: number,
+    hipLZ: number,
+    kneeLX: number
+  ): number {
+    const bootLocalY = -legLen - 0.11;
+    const calcLegMinY = (hx: number, hz: number, kx: number): number => {
+      const cosK = Math.cos(kx);
+      const sinK = Math.sin(kx);
+      const cosHx = Math.cos(hx);
+      const sinHx = Math.sin(hx);
+      const cosHz = Math.cos(hz);
+      const edgeDrop = Math.abs(Math.sin(hz)) * 0.09;
+      let lowest = Infinity;
+      for (const zFoot of [-0.09, 0.33]) {
+        const yKnee = bootLocalY * cosK - zFoot * sinK - legLen;
+        const zKnee = bootLocalY * sinK + zFoot * cosK;
+        const yPelvis = -0.04 + yKnee * cosHz * cosHx - zKnee * sinHx - edgeDrop;
+        if (yPelvis < lowest) lowest = yPelvis;
+      }
+      return lowest;
+    };
+    return Math.min(calcLegMinY(hipRX, hipRZ, kneeRX), calcLegMinY(hipLX, hipLZ, kneeLX));
   }
 }

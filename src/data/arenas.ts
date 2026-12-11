@@ -21,7 +21,7 @@ export const ARENAS: Record<ArenaId, ArenaDefinition> = {
     props: [
       { id: 'cr_1', x: 350, y: 525, w: 46, h: 50, hp: 45, maxHp: 45, kind: 'cyber_crate' },
       { id: 'cr_2', x: 804, y: 525, w: 46, h: 50, hp: 45, maxHp: 45, kind: 'cyber_crate' },
-      { id: 'cr_3', x: 582, y: 292, w: 36, h: 53, hp: 40, maxHp: 40, kind: 'holo_pylon' },
+      { id: 'cr_3', x: 582, y: 522, w: 36, h: 53, hp: 40, maxHp: 40, kind: 'holo_pylon' },
     ],
   },
   mythic_temple: {
@@ -43,7 +43,29 @@ export const ARENAS: Record<ArenaId, ArenaDefinition> = {
     props: [
       { id: 'mt_1', x: 260, y: 515, w: 42, h: 60, hp: 55, maxHp: 55, kind: 'temple_pillar' },
       { id: 'mt_2', x: 898, y: 515, w: 42, h: 60, hp: 55, maxHp: 55, kind: 'temple_pillar' },
-      { id: 'mt_3', x: 580, y: 267, w: 40, h: 48, hp: 40, maxHp: 40, kind: 'agni_brazier' },
+      { id: 'mt_3', x: 318, y: 302, w: 40, h: 48, hp: 40, maxHp: 40, kind: 'agni_brazier' },
+    ],
+  },
+  shattered_spire: {
+    id: 'shattered_spire',
+    name: 'SHATTERED SPIRE',
+    subtitle: 'CRYSTAL VAULT',
+    description: 'A vertical arena of floating crystal platforms suspended in void, with shifting gravity zones and destructible core.',
+    width: 1100,
+    height: 700,
+    groundY: 550,
+    suddenDeathName: 'VOID EDGE',
+    platforms: [
+      { x: 220, y: 390, w: 230, h: 20, oneWay: true },
+      { x: 650, y: 390, w: 230, h: 20, oneWay: true },
+      { x: 450, y: 225, w: 200, h: 20, oneWay: true },
+    ],
+    jumpPads: [
+      { x: 260, y: 538, w: 80, forceY: -900 },
+      { x: 760, y: 538, w: 80, forceY: -900 },
+    ],
+    props: [
+      { id: 'ss_1', x: 520, y: 490, w: 60, h: 60, hp: 80, maxHp: 80, kind: 'core_crystal' },
     ],
   },
 };

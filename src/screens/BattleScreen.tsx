@@ -62,24 +62,28 @@ export const BattleScreen: React.FC<Props> = ({
     p1Ult: 0,
     p1Awakening: 0,
     p1Combo: 0,
+    p1HighestCombo: 0,
     p1Cooldowns: [0, 0, 0],
     p1Statuses: [],
+    p1LastHit: 0,
     p2Hp: 250,
     p2MaxHp: 250,
     p2Ult: 0,
     p2Awakening: 0,
     p2Combo: 0,
+    p2HighestCombo: 0,
     p2Cooldowns: [0, 0, 0],
     p2Statuses: [],
+    p2LastHit: 0,
     koBanner: null,
   });
 
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [portrait, setPortrait] = useState(window.innerHeight > window.innerWidth);
-  // Mobile landscape phones are often < 500px high -> compact HUD & smaller touch buttons.
-  const isCompact = viewport.h < 500;
-  const compactBtnStyle: React.CSSProperties = { width: 48, height: 48, minWidth: 48, opacity: 0.92, fontSize: 0.72 };
+  // Mobile landscape phones are often < 540px high -> compact HUD & smaller touch buttons.
+  const isCompact = viewport.h < 540;
+  const compactBtnStyle: React.CSSProperties = { width: 48, height: 48, minWidth: 48, opacity: 0.92, fontSize: '0.72rem' };
 
   useEffect(() => {
     const updateViewport = () => {
@@ -87,16 +91,27 @@ export const BattleScreen: React.FC<Props> = ({
       setPortrait(window.innerHeight > window.innerWidth);
     };
     const checkTouch = () => {
-      const hasTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 860;
-      setIsTouchDevice(hasTouch);
+      const coarse =
+        typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      const smallViewport = window.innerWidth < 960 || window.innerHeight < 540;
+      setIsTouchDevice(coarse || smallViewport);
+    };
+    const clearHeldTouch = () => {
+      for (const act of ['left', 'right', 'jump', 'crouch', 'dash', 'attack', 'kick', 'heavy', 'sp1', 'sp2', 'sp3', 'awakening']) {
+        engineRef.current?.setTouchButton(act, false);
+      }
     };
     updateViewport();
     checkTouch();
     window.addEventListener('resize', updateViewport);
+    window.addEventListener('resize', checkTouch);
     window.addEventListener('orientationchange', updateViewport);
+    window.addEventListener('blur', clearHeldTouch);
     return () => {
       window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('resize', checkTouch);
       window.removeEventListener('orientationchange', updateViewport);
+      window.removeEventListener('blur', clearHeldTouch);
     };
   }, []);
 
@@ -112,6 +127,7 @@ export const BattleScreen: React.FC<Props> = ({
         arena: ARENAS[arenaId],
         p1Build,
         p2Build,
+        inkOutline: !!settings.inkOutline,
       }, viewport);
     } catch {
       renderer3d = null;
@@ -131,7 +147,7 @@ export const BattleScreen: React.FC<Props> = ({
         campaign: campaignRules,
       },
       {
-        onHudUpdate: (snap) => setHud(snap),
+        onHudUpdate: (snap: HudSnapshot) => setHud(snap as HudSnapshot),
         onMatchEnd: (summary) => onMatchEnd(summary),
         onRenderFrame: (snap) => renderer3d?.renderFrame(snap),
       }
@@ -196,16 +212,19 @@ export const BattleScreen: React.FC<Props> = ({
   }, []);
 
   const bindTouch = (action: string) => ({
-    onPointerDown: (e: React.PointerEvent) => {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
       e.preventDefault();
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
       engineRef.current?.setTouchButton(action, true);
     },
-    onPointerUp: (e: React.PointerEvent) => {
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
       e.preventDefault();
+      try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
       engineRef.current?.setTouchButton(action, false);
     },
-    onPointerLeave: () => engineRef.current?.setTouchButton(action, false),
     onPointerCancel: () => engineRef.current?.setTouchButton(action, false),
+    onLostPointerCapture: () => engineRef.current?.setTouchButton(action, false),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
 
   const showTouch =
@@ -262,9 +281,9 @@ export const BattleScreen: React.FC<Props> = ({
         >
           {/* P1 Skewed Bar */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: 4 }}>
-              <strong style={{ color: '#00f0ff', letterSpacing: '0.05em' }}>{p1Build.name}</strong>
-              <span style={{ fontWeight: 700 }}>{hud.p1Hp} / {hud.p1MaxHp}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontSize: portrait ? '0.68rem' : '0.78rem', marginBottom: 4 }}>
+              <strong style={{ color: '#00f0ff', letterSpacing: '0.05em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{p1Build.name}</strong>
+              <span style={{ fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{hud.p1Hp} / {hud.p1MaxHp}</span>
             </div>
             <div className="cf-hp-track">
               <div
@@ -307,6 +326,19 @@ export const BattleScreen: React.FC<Props> = ({
               <span style={{ fontSize: '0.68rem', fontWeight: 800, color: hud.p1Ult >= 100 ? '#ffd166' : 'var(--text-muted)' }}>
                 {hud.p1Awakening > 0 ? `AWAKENED ${hud.p1Awakening}s` : hud.p1Ult >= 100 ? 'SPACE: AWAKEN!' : `${hud.p1Ult}%`}
               </span>
+              {hud.p1LastHit > 0 && (
+                <span
+                  style={{
+                    fontSize: '0.68rem',
+                    fontWeight: 900,
+                    color: '#ff1e56',
+                    textShadow: '0 1px 6px #000',
+                    marginLeft: 4,
+                  }}
+                >
+                  HIT!
+                </span>
+              )}
             </div>
           </div>
 
@@ -339,7 +371,7 @@ export const BattleScreen: React.FC<Props> = ({
             </div>
             <button
               className="cf-btn cf-btn-ghost"
-              style={{ padding: '2px 8px', fontSize: '0.65rem', marginTop: 4 }}
+              style={{ padding: '2px 8px', fontSize: '0.65rem', marginTop: 4, pointerEvents: 'auto' }}
               onClick={togglePause}
             >
               {paused ? <Play size={11} /> : <Pause size={11} />} {paused ? 'Resume' : 'Pause'}
@@ -348,9 +380,9 @@ export const BattleScreen: React.FC<Props> = ({
 
           {/* P2 Skewed Bar */}
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', marginBottom: 4 }}>
-              <span style={{ fontWeight: 700 }}>{hud.p2Hp} / {hud.p2MaxHp}</span>
-              <strong style={{ color: '#ff1e56', letterSpacing: '0.05em' }}>{p2Build.name}</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontSize: portrait ? '0.68rem' : '0.78rem', marginBottom: 4 }}>
+              <span style={{ fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>{hud.p2Hp} / {hud.p2MaxHp}</span>
+              <strong style={{ color: '#ff1e56', letterSpacing: '0.05em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, textAlign: 'right' }}>{p2Build.name}</strong>
             </div>
             <div className="cf-hp-track cf-hp-track-right">
               <div
@@ -407,7 +439,7 @@ export const BattleScreen: React.FC<Props> = ({
         <div
           style={{
             position: 'absolute',
-            top: 64,
+            top: 102,
             left: 0,
             right: 0,
             zIndex: 16,
@@ -521,6 +553,7 @@ export const BattleScreen: React.FC<Props> = ({
 
         {paused && (
           <div
+            className="cf-battle-paused"
             style={{
               position: 'absolute',
               inset: 0,
@@ -531,11 +564,13 @@ export const BattleScreen: React.FC<Props> = ({
               justifyContent: 'center',
               gap: 14,
               zIndex: 15,
+              maxHeight: '100dvh',
+              overflowY: 'auto',
             }}
           >
             <h2 style={{ margin: 0, letterSpacing: '0.14em' }}>PAUSED</h2>
             <div
-              className="cf-panel"
+              className="cf-panel cf-battle-pause-keys"
               style={{
                 padding: '14px 20px',
                 maxWidth: 480,
@@ -576,8 +611,8 @@ export const BattleScreen: React.FC<Props> = ({
           const sSize = isCompact ? 42 : 48;
           const arcOffsets = [
             { right: Math.round(136 * k), bottom: Math.round(16 * k) },
-            { right: Math.round(118 * k), bottom: Math.round(78 * k) },
-            { right: Math.round(60 * k), bottom: Math.round(112 * k) },
+            { right: Math.round(124 * k), bottom: Math.round(74 * k) },
+            { right: Math.round(64 * k), bottom: Math.round(122 * k) },
           ];
           const labelStyle: React.CSSProperties = {
             fontSize: isCompact ? '0.52rem' : '0.58rem',
@@ -599,7 +634,7 @@ export const BattleScreen: React.FC<Props> = ({
                 zIndex: 22,
               }}
             >
-              {/* Bottom-Left: Left-thumb movement pad (LEFT / RIGHT + DASH) */}
+              {/* Bottom-Left: Left-thumb movement pad (DASH + LOW above LEFT / RIGHT) */}
               <div
                 style={{
                   position: 'absolute',
@@ -612,22 +647,40 @@ export const BattleScreen: React.FC<Props> = ({
                   pointerEvents: 'auto',
                 }}
               >
-                <button
-                  className="cf-touch-btn"
-                  style={{
-                    ...(isCompact ? compactBtnStyle : {}),
-                    width: isCompact ? 50 : 56,
-                    height: isCompact ? 38 : 42,
-                    borderRadius: 999,
-                    borderColor: '#38bdf8',
-                    flexDirection: 'column',
-                  }}
-                  aria-label="Dash"
-                  {...bindTouch('dash')}
-                >
-                  <ActionIconSvg kind="dash" size={isCompact ? 16 : 18} color="#7dd3fc" />
-                  <span style={labelStyle}>DASH</span>
-                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    className="cf-touch-btn"
+                    style={{
+                      ...(isCompact ? compactBtnStyle : {}),
+                      width: isCompact ? 50 : 56,
+                      height: isCompact ? 38 : 42,
+                      borderRadius: 999,
+                      borderColor: '#38bdf8',
+                      flexDirection: 'column',
+                    }}
+                    aria-label="Dash"
+                    {...bindTouch('dash')}
+                  >
+                    <ActionIconSvg kind="dash" size={isCompact ? 16 : 18} color="#7dd3fc" />
+                    <span style={labelStyle}>DASH</span>
+                  </button>
+                  <button
+                    className="cf-touch-btn"
+                    style={{
+                      ...(isCompact ? compactBtnStyle : {}),
+                      width: isCompact ? 50 : 56,
+                      height: isCompact ? 38 : 42,
+                      borderRadius: 999,
+                      borderColor: 'rgba(148,163,184,0.6)',
+                      flexDirection: 'column',
+                    }}
+                    aria-label="Crouch Low Guard"
+                    {...bindTouch('crouch')}
+                  >
+                    <span style={{ fontSize: isCompact ? '0.64rem' : '0.7rem', lineHeight: 1 }}>▼</span>
+                    <span style={labelStyle}>LOW</span>
+                  </button>
+                </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <button
                     className="cf-touch-btn"
@@ -709,6 +762,26 @@ export const BattleScreen: React.FC<Props> = ({
                 >
                   <ActionIconSvg kind="heavy" size={isCompact ? 16 : 18} color="#ffd166" />
                   <span style={labelStyle}>BRK</span>
+                </button>
+
+                {/* Martial Kick button above ATK */}
+                <button
+                  className="cf-touch-btn"
+                  style={{
+                    position: 'absolute',
+                    right: Math.round(62 * k),
+                    bottom: Math.round(66 * k),
+                    width: sSize,
+                    height: sSize,
+                    borderRadius: '50%',
+                    flexDirection: 'column',
+                    borderColor: '#00f0ff',
+                  }}
+                  aria-label="Kick"
+                  {...bindTouch('kick')}
+                >
+                  <ActionIconSvg kind="kick" size={isCompact ? 16 : 18} color="#67e8f9" />
+                  <span style={labelStyle}>KICK</span>
                 </button>
 
                 {/* 3 Equipped Special Move buttons in a thumb-friendly arc */}

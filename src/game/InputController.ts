@@ -129,8 +129,7 @@ export class InputController {
     const lPressed = pressed(['KeyL'], 'sp');
     let special1Pressed = pressed(['KeyU'], 'sp1');
     let special2Pressed = pressed(['KeyI'], 'sp2');
-    let special3Pressed = pressed(['KeyH'], 'sp3'); //Wait: keep H for manual block, handle directional L below!
-    special3Pressed = false;
+    let special3Pressed = false;
 
     if (lPressed) {
       if (crouchHeld) {

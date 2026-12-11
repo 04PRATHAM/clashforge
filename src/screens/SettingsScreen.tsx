@@ -18,7 +18,7 @@ export const SettingsScreen: React.FC<Props> = ({
   const [cleared, setCleared] = useState(false);
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 32 }}>
+    <div className="cf-viewport">
       <header className="cf-header-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
@@ -28,8 +28,8 @@ export const SettingsScreen: React.FC<Props> = ({
         </div>
       </header>
 
-      <div className="cf-page" style={{ maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div className="cf-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="cf-viewport-scroll cf-settings-grid" style={{ maxWidth: 960, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="cf-panel cf-settings-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <strong style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -78,6 +78,21 @@ export const SettingsScreen: React.FC<Props> = ({
             </button>
           </div>
 
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <strong>Graphics: 3D Ink Outline Shader</strong>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Stylized inverted-hull dark contour lines around 3D fighters
+              </div>
+            </div>
+            <button
+              className={`cf-btn ${settings.inkOutline ? 'cf-btn-primary' : 'cf-btn-ghost'}`}
+              onClick={() => onUpdate({ ...settings, inkOutline: !settings.inkOutline })}
+            >
+              {settings.inkOutline ? 'On' : 'Off'}
+            </button>
+          </div>
+
           <div>
             <div style={{ fontWeight: 700, marginBottom: 8 }}>Default AI Difficulty</div>
             <div style={{ display: 'flex', gap: 8 }}>
@@ -117,9 +132,10 @@ export const SettingsScreen: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="cf-panel" style={{ padding: 20 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="cf-panel cf-settings-panel" style={{ padding: 20 }}>
           <div style={{ fontWeight: 800, color: 'var(--gold)', marginBottom: 10 }}>KEYBOARD CONTROLS</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8, fontSize: '0.82rem' }}>
+          <div className="cf-settings-keys-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8, fontSize: '0.82rem' }}>
             <div><kbd>A</kbd> / <kbd>D</kbd> (or <kbd>←/→</kbd>) Move &amp; Auto-Guard</div>
             <div><kbd>W</kbd> / <kbd>↑</kbd> Jump • <kbd>S</kbd> / <kbd>↓</kbd> Crouch Guard</div>
             <div><kbd>Shift</kbd> or <kbd>2×A/D</kbd> Combat Dash</div>
@@ -131,7 +147,7 @@ export const SettingsScreen: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="cf-panel" style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="cf-panel cf-settings-panel" style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <strong>Reset Local Save Data</strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -148,6 +164,7 @@ export const SettingsScreen: React.FC<Props> = ({
           >
             <Trash2 size={15} /> {cleared ? 'Reset Complete' : 'Clear Data'}
           </button>
+        </div>
         </div>
       </div>
     </div>

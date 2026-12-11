@@ -108,7 +108,12 @@ export const TutorialScreen: React.FC<Props> = ({
   const dojoFrameRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [arenaId, setArenaId] = useState<ArenaId>('cyber_rooftop');
-  const [showTouchPad, setShowTouchPad] = useState(false);
+  const [showTouchPad, setShowTouchPad] = useState(() =>
+    typeof window !== 'undefined' &&
+    ((typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth < 960 ||
+      window.innerHeight < 540)
+  );
   const [completed, setCompleted] = useState<Record<string, boolean>>({});
   const [hud, setHud] = useState<HudSnapshot | null>(null);
 
@@ -141,6 +146,7 @@ export const TutorialScreen: React.FC<Props> = ({
           arena: ARENAS[arenaId],
           p1Build: activeFighter,
           p2Build: dummyBuild,
+          inkOutline: !!settings.inkOutline,
         },
         { w: initW, h: initH }
       );
@@ -203,16 +209,19 @@ export const TutorialScreen: React.FC<Props> = ({
   const allDone = completedCount === DRILL_STEPS.length;
 
   const bindTouch = (action: string) => ({
-    onPointerDown: (e: React.PointerEvent) => {
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
       e.preventDefault();
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
       engineRef.current?.setTouchButton(action, true);
     },
-    onPointerUp: (e: React.PointerEvent) => {
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
       e.preventDefault();
+      try { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
       engineRef.current?.setTouchButton(action, false);
     },
-    onPointerLeave: () => engineRef.current?.setTouchButton(action, false),
     onPointerCancel: () => engineRef.current?.setTouchButton(action, false),
+    onLostPointerCapture: () => engineRef.current?.setTouchButton(action, false),
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   });
 
   const role = ROLES[activeFighter.role];
@@ -220,7 +229,7 @@ export const TutorialScreen: React.FC<Props> = ({
   const elem = ELEMENTS[activeFighter.element];
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: 40 }}>
+    <div className="cf-viewport">
       <header className="cf-header-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="cf-btn cf-btn-ghost" onClick={onBack}>
@@ -228,7 +237,7 @@ export const TutorialScreen: React.FC<Props> = ({
           </button>
           <div>
             <div style={{ fontWeight: 900, letterSpacing: '0.08em' }}>CONTROLS &amp; COMBAT TUTORIAL</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            <div className="cf-header-sub" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               Practice every move live in the Training Dojo with {activeFighter.name}
             </div>
           </div>
@@ -243,9 +252,9 @@ export const TutorialScreen: React.FC<Props> = ({
         </div>
       </header>
 
-      <div className="cf-page" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div className="cf-viewport-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
         {/* Live Dojo + Interactive Checklist */}
-        <div className="cf-forge-grid" style={{ gridTemplateColumns: 'minmax(0, 1.5fr) minmax(290px, 1fr)' }}>
+        <div className="cf-tutorial-grid">
           {/* Interactive Training Canvas */}
           <div className="cf-panel" style={{ padding: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
@@ -269,6 +278,13 @@ export const TutorialScreen: React.FC<Props> = ({
                   onClick={() => setArenaId('mythic_temple')}
                 >
                   Mythic Temple
+                </button>
+                <button
+                  className={`cf-btn ${arenaId === 'shattered_spire' ? 'cf-btn-primary' : 'cf-btn-ghost'}`}
+                  style={{ padding: '5px 10px', fontSize: '0.7rem' }}
+                  onClick={() => setArenaId('shattered_spire')}
+                >
+                  Shattered Spire
                 </button>
                 <button
                   className="cf-btn cf-btn-gold"

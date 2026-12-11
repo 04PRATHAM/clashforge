@@ -102,8 +102,9 @@ export class GameEngine {
   private camX = 600;
   private camY = 390;
   private camZoom = 1.12;
-  private bossPhase2Triggered = false;
+  private camPush = 0; // camera push-in on KO
   private lastPatternLabel = '';
+  private bossPhase2Triggered = false;
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig, callbacks: EngineCallbacks) {
     const context = canvas.getContext('2d');
@@ -132,7 +133,7 @@ export class GameEngine {
     x: number,
     facing: 1 | -1
   ): FighterRuntime {
-    const stats = computeFighterStats(build);
+    const stats = computeFighterStats(build, this.config.difficulty);
     return {
       side,
       build,
@@ -186,6 +187,7 @@ export class GameEngine {
       comboDealtTimer: 0,
       highestCombo: 0,
       damageDealt: 0,
+      lastHitTimer: 0,
       burnTimer: 0,
       burnTick: 0,
       burnSourceSide: null,
@@ -248,6 +250,13 @@ export class GameEngine {
       this.slowMoTimer = Math.max(0, this.slowMoTimer - rawDt);
     }
     const dt = rawDt * timeScale;
+
+    // Camera push-in on KO
+    if (this.camPush > 0) {
+      this.camPush = Math.max(0, this.camPush - rawDt);
+      this.camX -= this.camPush * 0.5;
+      this.camY -= this.camPush * 0.5;
+    }
 
     if (this.pendingWinner !== null) {
       this.koDelayTimer -= rawDt;
@@ -340,7 +349,7 @@ export class GameEngine {
 
     this.updateCampaignRules();
 
-    separateFighters(this.p1, this.p2, this.arena.width);
+    separateFighters(this.p1, this.p2, this.arena.width, this.suddenDeathShrink);
 
     this.updateProjectiles(dt);
     this.updateZones(dt);
@@ -429,6 +438,9 @@ export class GameEngine {
     audioEngine.playExplosion();
     audioEngine.playResult(winner === 'p1');
 
+    // Camera push-in on KO
+    this.camPush = 0.6;
+
     if (winner === 'p1') {
       this.p1.anim = 'victory';
       this.p2.anim = 'defeat';
@@ -480,6 +492,10 @@ export class GameEngine {
     if (f.comboDealtTimer > 0) {
       f.comboDealtTimer -= dt;
       if (f.comboDealtTimer <= 0) f.comboDealt = 0;
+    }
+    if (f.lastHitTimer > 0) {
+      f.lastHitTimer -= dt;
+      if (f.lastHitTimer <= 0) f.lastHitTimer = 0;
     }
     if (f.comboResetTimer > 0) {
       f.comboResetTimer -= dt;
@@ -839,12 +855,13 @@ export class GameEngine {
           f.vx = f.facing * 220; // maintain forward dashing pressure through 5-hit flurry
           f.multiHitTick -= dt;
           if (f.multiHitTick <= 0) {
-            f.multiHitTick = 0.056; // 5 rapid strikes across active window
+            f.multiHitTick = (weapon.active / 5) / tempo; // 5 rapid strikes across active window
             f.attackHitTargets.clear();
-            this.checkMeleeWeaponHit(f, opp);
-            // Micro hit-stop + shake on every flurry strike (directional, synced to active frame)
-            this.effects.hitStop = Math.max(this.effects.hitStop, 0.018);
-            this.effects.triggerShake(5, 0.1, this.config.screenShake);
+            const landed = this.checkMeleeWeaponHit(f, opp);
+            if (landed) {
+              this.effects.hitStop = Math.max(this.effects.hitStop, 0.018);
+              this.effects.triggerShake(5, 0.1, this.config.screenShake);
+            }
             // Rapid X-shaped crossed slash marks
             this.effects.spawnSlash(
             f.x + f.facing * 28,
@@ -1119,7 +1136,7 @@ export class GameEngine {
     }
   }
 
-  private checkMeleeWeaponHit(f: FighterRuntime, opp: FighterRuntime): void {
+  private checkMeleeWeaponHit(f: FighterRuntime, opp: FighterRuntime): boolean {
     const weapon = WEAPONS[f.build.weapon];
     const v = f.attackVariant;
     const isProjectilePhase =
@@ -1130,7 +1147,7 @@ export class GameEngine {
         weapon.style === 'chain_pull');
 
     if (isProjectilePhase) {
-      return; // handled by projectiles / beam raycast
+      return false; // handled by projectiles / beam raycast
     }
 
     const scale = f.awakeningTimer > 0 ? 1.25 : 1;
@@ -1189,7 +1206,7 @@ export class GameEngine {
     }
 
     const targetKey = opp.side;
-    if (f.attackHitTargets.has(targetKey)) return;
+    if (f.attackHitTargets.has(targetKey)) return false;
 
     const hurt = getFighterHurtbox(opp);
     if (rectsIntersect(hitBox, hurt)) {
@@ -1203,7 +1220,9 @@ export class GameEngine {
         f.isUnblockable ? 0.095 : f.isKickAttack ? 0.035 : weapon.hitstop,
         !f.isKickAttack
       );
+      return true;
     }
+    return false;
   }
 
   private startAbility(f: FighterRuntime, opp: FighterRuntime, slotIdx: 0 | 1 | 2): void {
@@ -1250,7 +1269,7 @@ export class GameEngine {
         element: f.build.element,
         kind: 'maya_clone',
         x: f.x,
-        y: f.y,
+        y: f.y - 40,
         radius: 65,
         life: 1.8,
         maxLife: 1.8,
@@ -1384,7 +1403,7 @@ export class GameEngine {
 
     if (f.abilityPhase === 'active') {
       if (f.activeAbilityId === 'blade_tornado') {
-        f.vx *= 0.94;
+        f.vx *= Math.pow(0.03, dt);
         if (Math.random() < 0.65) {
           this.effects.spawnSlash(f.x, f.y - 45, 86 * scale, Math.random() * 6, Math.random() * 6 + 2.4, elem.color, 9);
         }
@@ -1459,12 +1478,6 @@ export class GameEngine {
         p.vy += ((dy / dist) * speed - p.vy) * Math.min(1, dt * track);
       }
 
-      if (p.kind === 'chakram') {
-        // Allow Chakram to multi-hit cleanly on outbound & curving return path
-        const prevSlice = Math.floor((p.life + dt) * 4.2);
-        const curSlice = Math.floor(p.life * 4.2);
-        if (prevSlice !== curSlice) p.hitTargets.clear();
-      }
       if (p.kind === 'chain_hook') {
         p.originX = owner.x + owner.facing * 20;
         p.originY = owner.y - 52;
@@ -1606,6 +1619,7 @@ export class GameEngine {
     prop.hp -= dmg;
     const c = ELEMENTS[elem].color;
     this.effects.spawnBurst(prop.x + prop.w / 2, prop.y + prop.h / 2, c, 8, 200, 3);
+    this.effects.spawnDamageText(prop.x + prop.w / 2, prop.y + prop.h / 2 - 40, Math.round(dmg), c);
     if (prop.hp <= 0) {
       audioEngine.playExplosion();
       this.effects.spawnBurst(prop.x + prop.w / 2, prop.y + prop.h / 2, '#ffd166', 20, 320, 4.5);
@@ -1804,6 +1818,7 @@ export class GameEngine {
     const actual = Math.max(1, dmg);
     defender.hp = Math.max(0, defender.hp - actual);
     defender.hitFlash = 1;
+    defender.lastHitTimer = 1.2;
 
     // Colossus Tanker Passive: Unstoppable super armor during active swings
     const hasSuperArmor =
@@ -1869,6 +1884,12 @@ export class GameEngine {
 
   private render(): void {
     const ctx = this.ctx;
+    const cw = ctx.canvas.width || this.arena.width;
+    const ch = ctx.canvas.height || this.arena.height;
+    const fitScale = Math.min(cw / this.arena.width, ch / this.arena.height);
+    const fitOffX = (cw - this.arena.width * fitScale) * 0.5;
+    const fitOffY = (ch - this.arena.height * fitScale) * 0.5;
+
     if (this.config.headlessRender) {
       this.callbacks.onRenderFrame?.({
         arena: this.arena,
@@ -1886,8 +1907,10 @@ export class GameEngine {
       });
 
       // Clear transparent 2D overlay canvas and render crisp floating damage numbers, flash & announcer
-      ctx.clearRect(0, 0, this.arena.width, this.arena.height);
+      ctx.clearRect(0, 0, cw, ch);
       ctx.save();
+      ctx.translate(fitOffX, fitOffY);
+      ctx.scale(fitScale, fitScale);
       ctx.translate(this.arena.width * 0.5, this.arena.height * 0.5);
       ctx.scale(this.camZoom, this.camZoom);
       ctx.translate(-this.camX, -this.camY);
@@ -1897,13 +1920,15 @@ export class GameEngine {
       if (this.effects.flashAlpha > 0) {
         ctx.fillStyle = this.effects.flashColor;
         ctx.globalAlpha = this.effects.flashAlpha;
-        ctx.fillRect(0, 0, this.arena.width, this.arena.height);
+        ctx.fillRect(0, 0, cw, ch);
         ctx.globalAlpha = 1;
       }
 
       if (this.effects.announcerTimer > 0 && this.effects.announcerText) {
         const alpha = Math.min(1, this.effects.announcerTimer * 2);
         ctx.save();
+        ctx.translate(fitOffX, fitOffY);
+        ctx.scale(fitScale, fitScale);
         ctx.globalAlpha = alpha;
         ctx.textAlign = 'center';
         ctx.font = '900 38px "Segoe UI", system-ui, sans-serif';
@@ -1925,7 +1950,10 @@ export class GameEngine {
       return;
     }
 
+    ctx.clearRect(0, 0, cw, ch);
     ctx.save();
+    ctx.translate(fitOffX, fitOffY);
+    ctx.scale(fitScale, fitScale);
 
     if (this.effects.shakeTime > 0) {
       const mag = this.effects.shakeIntensity;
@@ -2165,7 +2193,7 @@ export class GameEngine {
     return out;
   }
 
-  private pushHud(koBanner: string | null = null): void {
+private pushHud(koBanner: string | null = null): void {
     const countdown =
       !this.suddenDeathTriggered && this.elapsed >= SUDDEN_DEATH_AT - 5
         ? Math.ceil(SUDDEN_DEATH_AT - this.elapsed)
@@ -2183,6 +2211,7 @@ export class GameEngine {
       p1Combo: this.p1.comboDealt,
       p1Cooldowns: [...this.p1.abilityCooldowns] as [number, number, number],
       p1Statuses: this.getStatuses(this.p1),
+      p1LastHit: this.p1.lastHitTimer,
       p2Hp: Math.max(0, Math.round(this.p2.hp)),
       p2MaxHp: this.p2.stats.maxHp,
       p2Ult: Math.round(this.p2.ultimate),
@@ -2190,7 +2219,10 @@ export class GameEngine {
       p2Combo: this.p2.comboDealt,
       p2Cooldowns: [...this.p2.abilityCooldowns] as [number, number, number],
       p2Statuses: this.getStatuses(this.p2),
+      p2LastHit: this.p2.lastHitTimer,
       koBanner,
+      p1HighestCombo: this.p1.highestCombo,
+      p2HighestCombo: this.p2.highestCombo,
     });
   }
 

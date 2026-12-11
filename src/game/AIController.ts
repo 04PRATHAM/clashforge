@@ -269,13 +269,23 @@ export class AIController {
       snap.jumpHeld = true; // utilize hover jets naturally
     }
 
+    const effRange =
+      t.pattern === 'dual'
+        ? this.patternMode === 'zone'
+          ? preferredRange + 140
+          : preferredRange - 40
+        : preferredRange;
+
     // Continuous attack follow-up on hard/normal (respects committed-counter pauses)
     if (
       this.state === 'attack' &&
-      dist <= preferredRange + 20 &&
+      dist <= effRange + 20 &&
       ai.attackCooldown <= 0 &&
       this.attackPauseTimer <= 0 &&
-      this.difficulty !== 'easy'
+      this.difficulty !== 'easy' &&
+      !snap.heavyPressed &&
+      !snap.kickPressed &&
+      !snap.attackPressed
     ) {
       snap.attackPressed = true;
     }

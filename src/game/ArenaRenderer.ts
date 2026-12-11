@@ -201,6 +201,99 @@ export function renderArenaBackground(
     ctx.lineTo(width, groundY);
     ctx.stroke();
     ctx.shadowBlur = 0;
+  } else if (arena.id === 'shattered_spire') {
+    // SHATTERED SPIRE — Floating Crystal Vault suspended in Void
+    const sky = ctx.createLinearGradient(0, 0, 0, height);
+    sky.addColorStop(0, '#040310');
+    sky.addColorStop(0.45, '#11092b');
+    sky.addColorStop(0.8, '#1b1140');
+    sky.addColorStop(1, '#05020c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = '#c4b5fd';
+    for (let i = 0; i < 48; i++) {
+      const sx = (i * 167 + pxSlow * 0.35) % width;
+      const sy = (i * 83) % (groundY - 70);
+      ctx.globalAlpha = 0.35 + 0.55 * Math.abs(Math.sin(time * 2.1 + i));
+      ctx.beginPath();
+      ctx.arc(sx < 0 ? sx + width : sx, sy, i % 4 === 0 ? 2.1 : 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Rotating Crystal Void Astrolabe
+    ctx.save();
+    ctx.translate(width * 0.5 + pxSlow, 210);
+    ctx.rotate(time * 0.18);
+    ctx.strokeStyle = 'rgba(199, 125, 255, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const nx = Math.cos(a) * 145;
+      const ny = Math.sin(a) * 145;
+      if (i === 0) ctx.moveTo(nx, ny);
+      else ctx.lineTo(nx, ny);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.rotate(-time * 0.32);
+    ctx.strokeStyle = 'rgba(86, 207, 225, 0.45)';
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const nx = Math.cos(a) * 98;
+      const ny = Math.sin(a) * 98;
+      if (i === 0) ctx.moveTo(nx, ny);
+      else ctx.lineTo(nx, ny);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    // Floating Crystal Shards
+    ctx.save();
+    ctx.translate(pxMid * 0.7, 0);
+    const shards = [
+      { x: 130, y: 215, w: 34, h: 86 },
+      { x: 340, y: 155, w: 26, h: 64 },
+      { x: 760, y: 165, w: 28, h: 68 },
+      { x: 960, y: 210, w: 36, h: 88 },
+    ];
+    shards.forEach((sh, idx) => {
+      const bob = Math.sin(time * 1.5 + idx * 1.4) * 12;
+      const sy = sh.y + bob;
+      ctx.fillStyle = '#180e33';
+      ctx.strokeStyle = 'rgba(199, 125, 255, 0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(sh.x + sh.w * 0.5, sy - 16);
+      ctx.lineTo(sh.x + sh.w, sy + sh.h * 0.35);
+      ctx.lineTo(sh.x + sh.w * 0.5, sy + sh.h);
+      ctx.lineTo(sh.x, sy + sh.h * 0.35);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+    ctx.restore();
+
+    const floorGrad = ctx.createLinearGradient(0, groundY, 0, height);
+    floorGrad.addColorStop(0, '#181034');
+    floorGrad.addColorStop(0.35, '#0d0820');
+    floorGrad.addColorStop(1, '#04020a');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, groundY, width, height - groundY);
+
+    ctx.strokeStyle = '#c77dff';
+    ctx.shadowColor = '#9d4edd';
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    ctx.lineTo(width, groundY);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
   } else {
     // ASTRAL SURYA MANDAPA — Celestial Floating Temple Over Cosmic Nebula!
     const sky = ctx.createLinearGradient(0, 0, 0, height);
@@ -375,12 +468,16 @@ export function renderArenaBackground(
   }
 
   // Platforms (Sleek Hover-Runic / Holo Ledges)
+  const isCyber = arena.id === 'cyber_rooftop';
+  const isSpire = arena.id === 'shattered_spire';
+  const accentColor = isCyber ? '#00f0ff' : isSpire ? '#c77dff' : '#ffd166';
+  const glowColor = isCyber ? '#00f0ff' : isSpire ? '#9d4edd' : '#ff6b00';
+
   for (const plat of arena.platforms) {
     ctx.save();
-    const isCyber = arena.id === 'cyber_rooftop';
-    ctx.fillStyle = isCyber ? 'rgba(9, 20, 38, 0.92)' : 'rgba(28, 12, 32, 0.92)';
-    ctx.strokeStyle = isCyber ? '#00f0ff' : '#ffd166';
-    ctx.shadowColor = isCyber ? '#00f0ff' : '#ff6b00';
+    ctx.fillStyle = isCyber ? 'rgba(9, 20, 38, 0.92)' : isSpire ? 'rgba(20, 12, 44, 0.92)' : 'rgba(28, 12, 32, 0.92)';
+    ctx.strokeStyle = accentColor;
+    ctx.shadowColor = glowColor;
     ctx.shadowBlur = 12;
     ctx.lineWidth = 2;
     ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
@@ -391,8 +488,7 @@ export function renderArenaBackground(
   // Jump Pads
   for (const pad of arena.jumpPads) {
     ctx.save();
-    const isCyber = arena.id === 'cyber_rooftop';
-    const c = isCyber ? '#00f0ff' : '#ffd166';
+    const c = isSpire ? '#56cfe1' : accentColor;
     ctx.fillStyle = c;
     ctx.shadowColor = c;
     ctx.shadowBlur = 14;
@@ -414,16 +510,34 @@ export function renderArenaBackground(
     if (prop.hp <= 0) continue;
     ctx.save();
     const hpRatio = prop.hp / prop.maxHp;
-    ctx.fillStyle = arena.id === 'cyber_rooftop' ? '#101d34' : '#281322';
-    ctx.strokeStyle = hpRatio > 0.5 ? (arena.id === 'cyber_rooftop' ? '#00f0ff' : '#ffd166') : '#ff1e56';
-    ctx.lineWidth = 2;
-    ctx.fillRect(prop.x, prop.y, prop.w, prop.h);
-    ctx.strokeRect(prop.x, prop.y, prop.w, prop.h);
-    if (prop.kind === 'agni_brazier') {
-      ctx.fillStyle = '#ff6b00';
+    if (prop.kind === 'core_crystal') {
+      const cx = prop.x + prop.w / 2;
+      const cy = prop.y + prop.h / 2;
+      ctx.fillStyle = '#241447';
+      ctx.strokeStyle = hpRatio > 0.5 ? '#c77dff' : '#ff1e56';
+      ctx.shadowColor = '#9d4edd';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(prop.x + prop.w / 2, prop.y - 6, 9 + Math.sin(time * 9) * 2, 0, Math.PI * 2);
+      ctx.moveTo(cx, prop.y);
+      ctx.lineTo(prop.x + prop.w, cy);
+      ctx.lineTo(cx, prop.y + prop.h);
+      ctx.lineTo(prop.x, cy);
+      ctx.closePath();
       ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = isCyber ? '#101d34' : '#281322';
+      ctx.strokeStyle = hpRatio > 0.5 ? accentColor : '#ff1e56';
+      ctx.lineWidth = 2;
+      ctx.fillRect(prop.x, prop.y, prop.w, prop.h);
+      ctx.strokeRect(prop.x, prop.y, prop.w, prop.h);
+      if (prop.kind === 'agni_brazier') {
+        ctx.fillStyle = '#ff6b00';
+        ctx.beginPath();
+        ctx.arc(prop.x + prop.w / 2, prop.y - 6, 9 + Math.sin(time * 9) * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     ctx.restore();
   }
@@ -431,7 +545,7 @@ export function renderArenaBackground(
   // Sudden Death Hazard Walls
   if (suddenDeathShrink > 2) {
     ctx.save();
-    const hazardColor = arena.id === 'cyber_rooftop' ? '#ff1e56' : '#ff6b00';
+    const hazardColor = isCyber ? '#ff1e56' : isSpire ? '#c77dff' : '#ff6b00';
     const gradL = ctx.createLinearGradient(0, 0, suddenDeathShrink, 0);
     gradL.addColorStop(0, `${hazardColor}cc`);
     gradL.addColorStop(1, `${hazardColor}18`);

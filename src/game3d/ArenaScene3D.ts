@@ -25,13 +25,15 @@ export class ArenaScene3D {
   constructor(scene: THREE.Scene, arena: ArenaDefinition) {
     this.arena = arena;
     const isCyber = arena.id === 'cyber_rooftop';
+    const isSpire = arena.id === 'shattered_spire';
 
     // Realistic studio backdrop + light atmospheric fog
-    scene.background = new THREE.Color(isCyber ? 0x0a0c12 : 0x0c0a10);
-    scene.fog = new THREE.FogExp2(isCyber ? 0x0a0c12 : 0x0c0a10, 0.016);
+    const bgHex = isCyber ? 0x0a0c12 : isSpire ? 0x090714 : 0x0c0a10;
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, 0.016);
 
     // 3-Point studio lighting rig — realistic key/fill/rim, no neon wash
-    const hemi = new THREE.HemisphereLight(isCyber ? 0x9aa8b8 : 0xa8a0b0, 0x0b0e17, 0.55);
+    const hemi = new THREE.HemisphereLight(isCyber ? 0x9aa8b8 : isSpire ? 0xa5b4fc : 0xa8a0b0, 0x0b0e17, 0.55);
     this.group.add(hemi);
 
     const key = new THREE.DirectionalLight(0xfff4e0, 1.6);
@@ -55,9 +57,9 @@ export class ArenaScene3D {
     const brushedTex = createBrushedMetalTexture();
     const deckW = arena.width * WORLD_SCALE + 4;
     const deckMat = new THREE.MeshPhysicalMaterial({
-      color: isCyber ? 0x0d1526 : 0x1b0f1c,
-      metalness: isCyber ? 0.68 : 0.42,
-      roughness: isCyber ? 0.42 : 0.58,
+      color: isCyber ? 0x0d1526 : isSpire ? 0x131129 : 0x1b0f1c,
+      metalness: isCyber ? 0.68 : isSpire ? 0.55 : 0.42,
+      roughness: isCyber ? 0.42 : isSpire ? 0.46 : 0.58,
       clearcoat: 0.12,
       roughnessMap: brushedTex,
     });
@@ -94,11 +96,11 @@ export class ArenaScene3D {
       const platGroup = new THREE.Group();
       platGroup.position.set(
         toWorldX(plat.x + plat.w * 0.5, arena.width),
-        toWorldY(plat.y + plat.h * 0.5, arena.groundY),
-        0
+        toWorldY(plat.y + plat.h * 0.5, arena.groundY) - 0.03,
+        -0.58
       );
 
-      // Beveled stone/steel architectural deck catching rim light cleanly
+      // Beveled stone/steel architectural deck catching rim light cleanly (recessed behind z = 0.4 fighter plane)
       const bevelShape = new THREE.Shape();
       bevelShape.moveTo(-pw * 0.5, -ph * 0.45);
       bevelShape.lineTo(pw * 0.5, -ph * 0.45);
@@ -106,13 +108,13 @@ export class ArenaScene3D {
       bevelShape.lineTo(-pw * 0.46, ph * 0.45);
       bevelShape.closePath();
       const topGeo = new THREE.ExtrudeGeometry(bevelShape, {
-        depth: 1.85,
+        depth: 1.05,
         bevelEnabled: true,
         bevelThickness: 0.03,
         bevelSize: 0.03,
         bevelSegments: 3,
       });
-      topGeo.translate(0, 0, -0.925);
+      topGeo.translate(0, 0, -0.525);
       const topDeck = new THREE.Mesh(
         topGeo,
         new THREE.MeshPhysicalMaterial({
@@ -130,7 +132,7 @@ export class ArenaScene3D {
 
       // Glowing rim strip
       const rim = new THREE.Mesh(
-        new THREE.BoxGeometry(pw + 0.08, ph * 0.35, 1.98),
+        new THREE.BoxGeometry(pw + 0.08, ph * 0.35, 1.12),
         edgeMat
       );
       rim.position.y = -ph * 0.15;
@@ -168,24 +170,28 @@ export class ArenaScene3D {
       this.group.add(mesh);
     }
 
-    // 3D Destructible Props (chamfered crates / carved temple braziers)
+    // 3D Destructible Props (chamfered crates / crystal cores / carved temple braziers)
     for (const prop of arena.props) {
       const pw = prop.w * WORLD_SCALE;
       const ph = prop.h * WORLD_SCALE;
+      const isCrystal = prop.kind === 'core_crystal';
       const mesh = new THREE.Mesh(
-        isCyber ? new THREE.OctahedronGeometry(pw * 0.65, 0) : new THREE.CylinderGeometry(pw * 0.45, pw * 0.55, ph, 8),
+        isCyber || isCrystal
+          ? new THREE.OctahedronGeometry(pw * 0.65, 0)
+          : new THREE.CylinderGeometry(pw * 0.45, pw * 0.55, ph, 8),
         new THREE.MeshStandardMaterial({
-          color: isCyber ? 0x172b4d : 0x381928,
-          emissive: isCyber ? 0x00f0ff : 0xff6b00,
-          emissiveIntensity: 0.45,
+          color: isCrystal ? 0x241447 : isCyber ? 0x172b4d : 0x381928,
+          emissive: isCrystal ? 0xc77dff : isCyber ? 0x00f0ff : 0xff6b00,
+          emissiveIntensity: isCrystal ? 0.7 : 0.45,
           metalness: 0.6,
           roughness: 0.35,
         })
       );
+      const isOnPlatform = prop.y + prop.h < arena.groundY - 5;
       mesh.position.set(
         toWorldX(prop.x + prop.w * 0.5, arena.width),
         toWorldY(prop.y + prop.h * 0.5, arena.groundY),
-        0
+        isOnPlatform ? -0.45 : 0
       );
       mesh.castShadow = true;
       this.group.add(mesh);
@@ -195,13 +201,15 @@ export class ArenaScene3D {
     // Scenic 3D Backdrop
     if (isCyber) {
       this.buildCyberBackdrop();
+    } else if (isSpire) {
+      this.buildSpireBackdrop();
     } else {
       this.buildTempleBackdrop();
     }
 
     // 3D Sudden Death Barrier Walls
     const wallMat = new THREE.MeshBasicMaterial({
-      color: isCyber ? 0xff1e56 : 0xff6b00,
+      color: isCyber ? 0xff1e56 : isSpire ? 0xc77dff : 0xff6b00,
       transparent: true,
       opacity: 0.42,
       side: THREE.DoubleSide,
@@ -325,6 +333,53 @@ export class ArenaScene3D {
       mono.position.set(mx, my, mz);
       this.group.add(mono);
       this.floatingMonoliths.push({ mesh: mono, baseY: my, phase: mx * 0.7 });
+    }
+  }
+
+  private buildSpireBackdrop(): void {
+    const starPositions = new Float32Array(240 * 3);
+    for (let i = 0; i < 240; i++) {
+      starPositions[i * 3] = (Math.random() - 0.5) * 44;
+      starPositions[i * 3 + 1] = Math.random() * 18 + 1;
+      starPositions[i * 3 + 2] = -14 - Math.random() * 12;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    this.group.add(
+      new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xc4b5fd, size: 0.13 }))
+    );
+
+    const r1 = new THREE.Mesh(
+      new THREE.TorusGeometry(4.8, 0.08, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xc77dff, transparent: true, opacity: 0.5 })
+    );
+    r1.position.set(0, 5.4, -10.8);
+    const r2 = new THREE.Mesh(
+      new THREE.TorusGeometry(3.3, 0.07, 6, 8),
+      new THREE.MeshBasicMaterial({ color: 0x56cfe1, transparent: true, opacity: 0.55 })
+    );
+    r2.position.set(0, 5.4, -10.5);
+    this.group.add(r1, r2);
+    this.animatedRings.push(r1, r2);
+
+    const shardMat = new THREE.MeshPhysicalMaterial({
+      color: 0x2a1859,
+      emissive: 0x7b2cbf,
+      emissiveIntensity: 0.45,
+      metalness: 0.65,
+      roughness: 0.25,
+    });
+    for (const [mx, my, mz, sy] of [
+      [-10.5, 4.2, -7.5, 2.6],
+      [-6.2, 6.2, -9.5, 1.9],
+      [6.2, 6.0, -9.5, 2.0],
+      [10.5, 4.4, -7.5, 2.7],
+    ]) {
+      const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.7, 0), shardMat);
+      shard.scale.set(0.65, sy, 0.65);
+      shard.position.set(mx, my, mz);
+      this.group.add(shard);
+      this.floatingMonoliths.push({ mesh: shard, baseY: my, phase: mx * 0.6 });
     }
   }
 

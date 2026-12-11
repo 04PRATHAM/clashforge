@@ -2,3 +2,8 @@ node_modules
 dist
 .DS_Store
 *.local
+errors.txt
+output.txt
+vite_stdout.log
+tsconfig.tsbuildinfo
+image-2.png

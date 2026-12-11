@@ -221,9 +221,186 @@ export type FaceMaskStyle =
   | 'masked_nomad'
   | 'cyber_visor'
   | 'armored_helm'
-  | 'asura_mask';
+  | 'asura_mask'
+  | 'single_eye_visor'
+  | 'cyclops_helm'
+  | 'hooded_single_eye'
+  | 'half_mask_single_eye';
 
 export type ArmorVeinPattern = 'circuit' | 'war_markings' | 'kavacha' | 'wraps';
+export type CapeTrimPattern = 'geometric' | 'mandala' | 'crimson_band' | 'tactical' | 'arcane';
+
+const metalTexCache = new Map<string, THREE.CanvasTexture>();
+const capeTexCache = new Map<string, THREE.CanvasTexture>();
+
+/**
+ * Weathered brushed metal/armor plate texture with crisp ink-line panel seams,
+ * directional scratches, edge wear, and recessed crevice grime.
+ */
+export function createWeatheredMetalTexture(
+  baseHex: string,
+  accentHex: string
+): THREE.CanvasTexture {
+  const key = `${baseHex}_${accentHex}`;
+  const hit = metalTexCache.get(key);
+  if (hit) return hit;
+
+  const [canvas, ctx] = createCanvas(256, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, baseHex);
+  grad.addColorStop(0.5, '#252830');
+  grad.addColorStop(1, '#101217');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  let seed = 4242;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // Brushed directional grain & weathered grime patches
+  for (let i = 0; i < 650; i++) {
+    const shade = 20 + Math.floor(rand() * 48);
+    ctx.fillStyle = `rgba(${shade},${shade},${shade + 4},0.22)`;
+    ctx.fillRect(rand() * 256, rand() * 256, 18 + rand() * 64, 1.5);
+  }
+
+  // Ink-line panel seams + rivets
+  ctx.strokeStyle = 'rgba(4, 5, 8, 0.92)';
+  ctx.lineWidth = 2.6;
+  ctx.strokeRect(10, 10, 236, 236);
+  ctx.beginPath();
+  ctx.moveTo(10, 92);
+  ctx.lineTo(105, 92);
+  ctx.lineTo(128, 114);
+  ctx.lineTo(246, 114);
+  ctx.moveTo(10, 188);
+  ctx.lineTo(246, 188);
+  ctx.stroke();
+
+  // Accent bevel strip + worn edge highlights
+  ctx.strokeStyle = accentHex;
+  ctx.globalAlpha = 0.72;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(16, 16, 224, 224);
+  ctx.globalAlpha = 1;
+
+  // Metallic edge scratches
+  ctx.strokeStyle = 'rgba(220, 228, 240, 0.34)';
+  ctx.lineWidth = 1.1;
+  for (let i = 0; i < 36; i++) {
+    const x = rand() * 256;
+    const y = rand() * 256;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 34, y + (rand() - 0.5) * 20);
+    ctx.stroke();
+  }
+
+  // Rivets along top/bottom seams
+  ctx.fillStyle = accentHex;
+  for (const rx of [26, 78, 178, 230]) {
+    for (const ry of [24, 232]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  metalTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Weathered cloth texture for capes, scarves, and sashes with painted border trim patterns.
+ */
+export function createCapeTrimTexture(
+  clothHex: string,
+  trimHex: string,
+  pattern: CapeTrimPattern
+): THREE.CanvasTexture {
+  const key = `${clothHex}_${trimHex}_${pattern}`;
+  const hit = capeTexCache.get(key);
+  if (hit) return hit;
+
+  const [canvas, ctx] = createCanvas(256, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, clothHex);
+  grad.addColorStop(0.75, clothHex);
+  grad.addColorStop(1, '#090a0e'); // weathered mud/soot hem darkening
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Coarse fabric crosshatch weave
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.lineWidth = 1.2;
+  for (let y = 0; y < 256; y += 6) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < 256; x += 8) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, 256);
+    ctx.stroke();
+  }
+
+  // Painted trim border pattern (matches Image 1 geometric trim & Image 2 borders)
+  ctx.strokeStyle = trimHex;
+  ctx.lineWidth = 3;
+  if (pattern === 'geometric') {
+    ctx.strokeRect(12, 12, 232, 232);
+    ctx.beginPath();
+    for (let x = 16; x < 240; x += 28) {
+      ctx.moveTo(x, 224);
+      ctx.lineTo(x + 14, 206);
+      ctx.lineTo(x + 28, 224);
+    }
+    ctx.stroke();
+  } else if (pattern === 'mandala') {
+    ctx.strokeRect(14, 14, 228, 228);
+    ctx.beginPath();
+    ctx.arc(128, 128, 46, 0, Math.PI * 2);
+    ctx.arc(128, 128, 24, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (pattern === 'crimson_band') {
+    ctx.fillStyle = trimHex;
+    ctx.fillRect(0, 212, 256, 16);
+    ctx.strokeStyle = '#07080c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, 212, 252, 16);
+  } else if (pattern === 'arcane') {
+    ctx.strokeRect(14, 14, 228, 228);
+    for (let y = 40; y <= 216; y += 44) {
+      ctx.beginPath();
+      ctx.moveTo(128, y - 10);
+      ctx.lineTo(140, y);
+      ctx.lineTo(128, y + 10);
+      ctx.lineTo(116, y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  } else {
+    // tactical stripe + stencil lines
+    ctx.fillStyle = trimHex;
+    ctx.fillRect(18, 198, 220, 8);
+    ctx.fillRect(18, 214, 140, 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  capeTexCache.set(key, tex);
+  return tex;
+}
 
 /**
  * Procedural emissive vein mask for PBR armor & bodysuits (glowing circuits,
@@ -313,7 +490,12 @@ export function createFaceMaskTexture(
 ): THREE.CanvasTexture {
   const [canvas, ctx] = createCanvas(256, 256);
 
-  if (style === 'human_warrior' || style === 'masked_nomad') {
+  if (
+    style === 'human_warrior' ||
+    style === 'masked_nomad' ||
+    style === 'hooded_single_eye' ||
+    style === 'half_mask_single_eye'
+  ) {
     // Concept-art warm/slate skin shading
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0, '#9a8474');
@@ -335,27 +517,34 @@ export function createFaceMaskTexture(
     ctx.fillRect(74, 87, 18, 6);
     ctx.fillRect(164, 87, 18, 6);
 
-    if (style === 'masked_nomad') {
-      // Lower face cloth mask wrap (Nomad Image 2)
-      ctx.fillStyle = '#1d222b';
+    if (style === 'masked_nomad' || style === 'hooded_single_eye' || style === 'half_mask_single_eye') {
+      // Lower face cloth mask wrap
+      ctx.fillStyle = '#14171f';
       ctx.beginPath();
-      ctx.moveTo(0, 126);
-      ctx.lineTo(128, 114);
-      ctx.lineTo(256, 126);
+      ctx.moveTo(0, 122);
+      ctx.lineTo(128, 110);
+      ctx.lineTo(256, 122);
       ctx.lineTo(256, 256);
       ctx.lineTo(0, 256);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
       ctx.lineWidth = 3;
-      for (let y = 148; y < 240; y += 22) {
+      for (let y = 144; y < 240; y += 22) {
         ctx.beginPath();
-        ctx.moveTo(20, y);
-        ctx.lineTo(236, y + 10);
+        ctx.moveTo(16, y);
+        ctx.lineTo(240, y + 10);
         ctx.stroke();
       }
+      if (style === 'hooded_single_eye' || style === 'half_mask_single_eye') {
+        // Asymmetric shadow/plate covering the right half of face, leaving ONE glowing eye
+        ctx.fillStyle = '#0d0f14';
+        ctx.fillRect(0, 62, 132, 74);
+        ctx.fillStyle = visorHex;
+        ctx.fillRect(156, 84, 34, 9);
+      }
     } else {
-      // Sculpted beard / jaw shadow (Nomad / Warrior Prince style)
+      // Sculpted beard / jaw shadow (Warrior Prince style)
       ctx.fillStyle = '#18181f';
       ctx.beginPath();
       ctx.moveTo(30, 145);
@@ -364,6 +553,25 @@ export function createFaceMaskTexture(
       ctx.lineTo(0, 256);
       ctx.closePath();
       ctx.fill();
+    }
+  } else if (style === 'single_eye_visor' || style === 'cyclops_helm') {
+    // Dark obsidian/iron helmet plate with ink-line panel seams + SINGLE asymmetric glowing eye slit
+    ctx.fillStyle = skinOrArmorHex;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#050608';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(18, 18, 220, 220);
+    ctx.fillStyle = '#07090e';
+    ctx.fillRect(36, 74, 184, 46);
+    ctx.fillStyle = visorHex;
+    if (style === 'cyclops_helm') {
+      // Heavy horizontal single-eye cyclops slit offset slightly right
+      ctx.fillRect(88, 89, 108, 12);
+    } else {
+      // Sharp asymmetric single-eye tactical optic slit
+      ctx.fillRect(142, 87, 52, 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(46, 92, 68, 4);
     }
   } else if (style === 'asura_mask') {
     // Dark-metallic Asura demon war mask with glowing third-eye & fangs
@@ -434,7 +642,13 @@ export function createFaceEmissiveTexture(
   ctx.fillRect(0, 0, 256, 256);
 
   ctx.fillStyle = visorHex;
-  if (style === 'human_warrior' || style === 'masked_nomad') {
+  if (style === 'hooded_single_eye' || style === 'half_mask_single_eye') {
+    ctx.fillRect(156, 84, 34, 9);
+  } else if (style === 'single_eye_visor') {
+    ctx.fillRect(142, 87, 52, 14);
+  } else if (style === 'cyclops_helm') {
+    ctx.fillRect(88, 89, 108, 12);
+  } else if (style === 'human_warrior' || style === 'masked_nomad') {
     ctx.fillRect(74, 87, 18, 6);
     ctx.fillRect(164, 87, 18, 6);
   } else if (style === 'asura_mask') {

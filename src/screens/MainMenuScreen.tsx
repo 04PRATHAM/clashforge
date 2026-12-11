@@ -45,19 +45,10 @@ export const MainMenuScreen: React.FC<Props> = ({
   const weapon = WEAPONS[activeFighter.weapon];
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        position: 'relative',
-        display: 'flex',
-        alignItems: 'center',
-        padding: '28px 32px',
-      }}
-      onPointerDown={() => {
-        audioEngine.unlock();
-        if (soundEnabled) audioEngine.startAmbient();
-      }}
-    >
+    <div className="cf-main-menu" onPointerDown={() => {
+      audioEngine.unlock();
+      if (soundEnabled) audioEngine.startAmbient();
+    }}>
       <MenuBackdropCanvas
         leftFighter={activeFighter}
         rightFighter={
@@ -68,19 +59,10 @@ export const MainMenuScreen: React.FC<Props> = ({
       />
 
       {/* Left Readability Scrim: keeps CLASHFORGE title & subtitle razor-sharp over 3D temple lighting */}
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background:
-            'linear-gradient(90deg, rgba(4, 6, 12, 0.92) 0%, rgba(4, 6, 12, 0.78) 38%, rgba(4, 6, 12, 0.24) 66%, transparent 100%)',
-          zIndex: 1,
-          pointerEvents: 'none',
-        }}
-      />
+      <div className="cf-menu-scrim" />
 
       {/* Top-Right Subtle Utility Controls */}
-      <div style={{ position: 'fixed', top: 18, right: 20, zIndex: 10, display: 'flex', gap: 8 }}>
+      <div className="cf-menu-utils">
         <button
           className="cf-btn cf-btn-ghost"
           style={{ padding: '8px 11px' }}
@@ -108,47 +90,19 @@ export const MainMenuScreen: React.FC<Props> = ({
       <div className="cf-menu-layout">
         {/* Left: Game Title & Clean Action Blades */}
         <div>
-          <div
-            style={{
-              fontSize: '0.74rem',
-              fontWeight: 900,
-              letterSpacing: '0.32em',
-              color: 'var(--cyan)',
-              marginBottom: 4,
-              textShadow: '0 2px 10px rgba(0, 0, 0, 0.95)',
-            }}
-          >
+          <div className="cf-main-title cf-menu-kicker">
             ASTRA &amp; CYBER
           </div>
 
-          <h1
-            className="cf-title-gradient"
-            style={{
-              margin: '0 0 8px',
-              fontSize: 'clamp(2.5rem, 5.4vw, 3.85rem)',
-              fontWeight: 900,
-              letterSpacing: '0.06em',
-              lineHeight: 0.96,
-              filter: 'drop-shadow(0 4px 18px rgba(0, 0, 0, 0.96)) drop-shadow(0 0 4px rgba(0, 0, 0, 0.9))',
-            }}
-          >
+          <h1 className="cf-title-gradient cf-section-title cf-menu-title">
             CLASHFORGE
           </h1>
 
-          <p
-            style={{
-              margin: '0 0 26px',
-              color: '#ffe08a',
-              fontWeight: 800,
-              letterSpacing: '0.12em',
-              fontSize: '0.75rem',
-              textShadow: '0 2px 10px rgba(0, 0, 0, 0.98)',
-            }}
-          >
+          <p className="cf-section-subtitle cf-menu-subtitle">
             FORGE YOUR WARRIOR. BREAK THE ARENA. BECOME LEGEND.
           </p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 9, maxWidth: 380 }}>
+          <div className="cf-button-column cf-menu-blades">
             <button
               className="cf-menu-blade cf-menu-blade-gold"
               style={{ padding: '15px 20px' }}
@@ -230,34 +184,33 @@ export const MainMenuScreen: React.FC<Props> = ({
               </div>
               <ChevronRight size={17} />
             </button>
-          </div>
-
-          {/* Sleek Active Champion Nameplate */}
-          <div
-            onClick={() => handleSelect('forge')}
-            style={{
-              marginTop: 18,
-              maxWidth: 380,
-              padding: '10px 14px',
-              borderLeft: `3px solid ${elem.color}`,
-              background: 'linear-gradient(90deg, rgba(12, 18, 32, 0.85), rgba(12, 18, 32, 0.25))',
-              cursor: 'pointer',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <div>
-              <div style={{ fontWeight: 900, fontSize: '0.92rem', letterSpacing: '0.06em' }}>
-                {activeFighter.name}
+            {/* Sleek Active Champion Nameplate (stacks cleanly into 2x4 grid in landscape) */}
+            <div
+              className="cf-menu-active-bar"
+              onClick={() => handleSelect('forge')}
+              style={{
+                marginTop: 9,
+                padding: '10px 14px',
+                borderLeft: `3px solid ${elem.color}`,
+                background: 'linear-gradient(90deg, rgba(12, 18, 32, 0.85), rgba(12, 18, 32, 0.25))',
+                cursor: 'pointer',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div className="cf-menu-active-name" style={{ fontWeight: 900, fontSize: '0.92rem', letterSpacing: '0.06em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {activeFighter.name}
+                </div>
+                <div className="cf-menu-active-meta" style={{ fontSize: '0.72rem', color: elem.color, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {role.name} • {weapon.name}
+                </div>
               </div>
-              <div style={{ fontSize: '0.72rem', color: elem.color, fontWeight: 700 }}>
-                {role.name} • {weapon.name}
-              </div>
+              <span style={{ fontSize: '0.68rem', color: 'var(--cyan)', fontWeight: 800, letterSpacing: '0.08em', flexShrink: 0, marginLeft: 8 }}>
+                ARMORY →
+              </span>
             </div>
-            <span style={{ fontSize: '0.68rem', color: 'var(--cyan)', fontWeight: 800, letterSpacing: '0.08em' }}>
-              ARMORY →
-            </span>
           </div>
         </div>
 
