@@ -111,7 +111,7 @@ export const QuickFightScreen: React.FC<Props> = ({
 
           {/* Opponent AI */}
           <div className="cf-panel cf-quick-card" style={{ padding: 18, borderColor: 'rgba(255,30,86,0.35)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
               <span className="cf-tag" style={{ borderColor: '#ff1e56', color: '#ff1e56', background: 'rgba(255,30,86,0.12)' }}>
                 AI OPPONENT
               </span>
@@ -120,7 +120,7 @@ export const QuickFightScreen: React.FC<Props> = ({
                 style={{ padding: '5px 10px', fontSize: '0.72rem' }}
                 onClick={() => setP2(generateRandomFighter())}
               >
-                <Dices size={14} /> Randomize Rival
+                <Dices size={14} /> Random
               </button>
             </div>
             <h3 style={{ margin: '4px 0' }}>{p2.name}</h3>

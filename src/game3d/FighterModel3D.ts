@@ -16,7 +16,7 @@ import {
 } from './CharacterTextures';
 import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARMOR, GOLD_FILIGREE } from './ReferenceArmor';
 import { getCachedBaseCharacterGltf, preloadBaseCharacterGltf, cloneBaseCharacterInstance } from './BaseModelLoader';
-import { buildGltfFaceMaskOverlay, buildRedesignedRoleOverlay, RoleArmorContext } from './RoleArmorBuilder';
+import { buildGltfFaceMaskOverlay, buildRedesignedRoleOverlay, ColossusRig, RoleArmorContext } from './RoleArmorBuilder';
 import { buildSkinnedBody, SkinnedJoint, SkinnedPart } from './SkinnedBody';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -724,6 +724,7 @@ export class FighterModel3D {
   private asuraSpectralArms: Array<{ shoulder: THREE.Group; elbow: THREE.Group; basePitch: number; side: number }> = [];
   private arcaneRuneGroup: THREE.Group | null = null;
   private maharathiHalo: THREE.Group | null = null;
+  private colossusRig: ColossusRig | null = null;
   private jetFlames: THREE.Mesh[] = [];
   private blockShield: THREE.Group;
   private blockRingMat: THREE.MeshPhysicalMaterial;
@@ -1021,54 +1022,66 @@ export class FighterModel3D {
     );
     this.pelvis.add(pelvisMesh);
 
-    // Sculpted Obsidian Belt + Molten/Neon Carved Edge Trim + Buckle
-    const beltShape = new THREE.Shape();
-    beltShape.moveTo(-0.24 * s.torsoWidth, 0.055);
-    beltShape.lineTo(0.24 * s.torsoWidth, 0.055);
-    beltShape.lineTo(0.25 * s.torsoWidth, -0.055);
-    beltShape.lineTo(-0.25 * s.torsoWidth, -0.055);
-    beltShape.closePath();
-    const belt = makeExtruded(beltShape, 0.34 * s.torsoWidth, obsidianMat, 0.012);
-    belt.position.y = 0.09;
-    this.pelvis.add(belt);
+    const isRedesignedRole =
+      build.role === 'kalari_assassin' ||
+      build.role === 'heavy_knight' ||
+      build.role === 'maharathi_warrior' ||
+      build.role === 'mecha_gunner' ||
+      build.role === 'asura_titan' ||
+      build.role === 'arcane_weaver' ||
+      build.role === 'dual_swordist' ||
+      build.role === 'colossus_tanker';
 
-    const beltTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(0.51 * s.torsoWidth, 0.022, 0.36 * s.torsoWidth),
-      moltenTrimMat
-    );
-    beltTrim.position.y = 0.135;
-    this.pelvis.add(beltTrim);
+    if (!isRedesignedRole) {
+      // Sculpted Obsidian Belt + Molten/Neon Carved Edge Trim + Buckle (legacy roles only)
+      const beltShape = new THREE.Shape();
+      beltShape.moveTo(-0.24 * s.torsoWidth, 0.055);
+      beltShape.lineTo(0.24 * s.torsoWidth, 0.055);
+      beltShape.lineTo(0.25 * s.torsoWidth, -0.055);
+      beltShape.lineTo(-0.25 * s.torsoWidth, -0.055);
+      beltShape.closePath();
+      const belt = makeExtruded(beltShape, 0.34 * s.torsoWidth, obsidianMat, 0.012);
+      belt.position.y = 0.09;
+      this.pelvis.add(belt);
 
-    // Layered Obsidian Armored Waist Tassets (Skirt Plates) with Glowing Trim Edge
-    for (const side of [-1, 1]) {
-      const tassetPlate = new THREE.Shape();
-      tassetPlate.moveTo(0, 0.04);
-      tassetPlate.lineTo(side * 0.22 * s.torsoWidth, 0.02);
-      tassetPlate.lineTo(side * 0.28 * s.torsoWidth, -0.46);
-      tassetPlate.lineTo(side * 0.06 * s.torsoWidth, -0.38);
-      tassetPlate.closePath();
-      const plateMesh = makeExtruded(tassetPlate, 0.22, obsidianMat, 0.01);
-      plateMesh.position.set(side * 0.1 * s.torsoWidth, 0.02, 0);
-      plateMesh.rotation.z = side * -0.14;
-      this.pelvis.add(plateMesh);
+      const beltTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.51 * s.torsoWidth, 0.022, 0.36 * s.torsoWidth),
+        moltenTrimMat
+      );
+      beltTrim.position.y = 0.135;
+      this.pelvis.add(beltTrim);
 
-      const trimEdge = makeExtruded(tassetPlate, 0.235, moltenTrimMat, 0.004);
-      trimEdge.position.set(side * 0.1 * s.torsoWidth, 0.0, 0);
-      trimEdge.scale.set(1.03, 0.96, 1);
-      trimEdge.rotation.z = side * -0.14;
-      this.pelvis.add(trimEdge);
+      // Layered Obsidian Armored Waist Tassets (Skirt Plates) with Glowing Trim Edge
+      for (const side of [-1, 1]) {
+        const tassetPlate = new THREE.Shape();
+        tassetPlate.moveTo(0, 0.04);
+        tassetPlate.lineTo(side * 0.22 * s.torsoWidth, 0.02);
+        tassetPlate.lineTo(side * 0.28 * s.torsoWidth, -0.46);
+        tassetPlate.lineTo(side * 0.06 * s.torsoWidth, -0.38);
+        tassetPlate.closePath();
+        const plateMesh = makeExtruded(tassetPlate, 0.22, obsidianMat, 0.01);
+        plateMesh.position.set(side * 0.1 * s.torsoWidth, 0.02, 0);
+        plateMesh.rotation.z = side * -0.14;
+        this.pelvis.add(plateMesh);
+
+        const trimEdge = makeExtruded(tassetPlate, 0.235, moltenTrimMat, 0.004);
+        trimEdge.position.set(side * 0.1 * s.torsoWidth, 0.0, 0);
+        trimEdge.scale.set(1.03, 0.96, 1);
+        trimEdge.rotation.z = side * -0.14;
+        this.pelvis.add(trimEdge);
+      }
+
+      // Diagonal Cloth Waist Kamarbandh Sash
+      const tabardShape = new THREE.Shape();
+      tabardShape.moveTo(-0.14 * s.torsoWidth, 0.07);
+      tabardShape.lineTo(0.14 * s.torsoWidth, 0.07);
+      tabardShape.quadraticCurveTo(0.18 * s.torsoWidth, -0.34, 0.08 * s.torsoWidth, -0.72);
+      tabardShape.lineTo(-0.14 * s.torsoWidth, -0.6);
+      tabardShape.closePath();
+      const tabard = makeExtruded(tabardShape, 0.032, sashClothMat, 0.006);
+      tabard.position.z = 0.165 * s.torsoWidth;
+      this.pelvis.add(tabard);
     }
-
-    // Diagonal Cloth Waist Kamarbandh Sash (Indian / Dark-Fantasy Concept Art!)
-    const tabardShape = new THREE.Shape();
-    tabardShape.moveTo(-0.14 * s.torsoWidth, 0.07);
-    tabardShape.lineTo(0.14 * s.torsoWidth, 0.07);
-    tabardShape.quadraticCurveTo(0.18 * s.torsoWidth, -0.34, 0.08 * s.torsoWidth, -0.72);
-    tabardShape.lineTo(-0.14 * s.torsoWidth, -0.6);
-    tabardShape.closePath();
-    const tabard = makeExtruded(tabardShape, 0.032, sashClothMat, 0.006);
-    tabard.position.z = 0.165 * s.torsoWidth;
-    this.pelvis.add(tabard);
 
     // 2. Heroic V-Tapered Athletic Torso + Articulated Chainmail Waist Gap
     this.torsoPivot = new THREE.Group();
@@ -1123,16 +1136,6 @@ export class FighterModel3D {
       blendRadius: 0.24,
       blendWith: this.pelvis,
     });
-
-    const isRedesignedRole =
-      build.role === 'kalari_assassin' ||
-      build.role === 'heavy_knight' ||
-      build.role === 'maharathi_warrior' ||
-      build.role === 'mecha_gunner' ||
-      build.role === 'asura_titan' ||
-      build.role === 'arcane_weaver' ||
-      build.role === 'dual_swordist' ||
-      build.role === 'colossus_tanker';
 
     if (!isRedesignedRole) {
       // Matte Obsidian Chestplate Base + Glowing Molten Trim Border (legacy non-redesigned fallback)
@@ -2068,6 +2071,9 @@ export class FighterModel3D {
           this.asuraSpectralGroup = group;
           this.asuraSpectralArms.push(...arms);
         },
+        onColossusRig: (rig) => {
+          this.colossusRig = rig;
+        },
         mats: {
           obsidianMat,
           trimMat,
@@ -2108,7 +2114,13 @@ export class FighterModel3D {
       return armorGrp;
     };
     this.pelvisArmorGroup = wrapArmor(this.pelvis, [this.torsoPivot, this.hipR, this.hipL]);
-    this.torsoArmorGroup = wrapArmor(this.torsoPivot, [this.headPivot, this.shoulderR, this.shoulderL, this.capeGroup]);
+    this.torsoArmorGroup = wrapArmor(this.torsoPivot, [
+      this.headPivot,
+      this.shoulderR,
+      this.shoulderL,
+      this.capeGroup,
+      ...(this.colossusRig ? [this.colossusRig.hexShield] : []),
+    ]);
     this.shoulderCapGroupR = wrapArmor(this.shoulderR, [this.elbowR]);
     this.shoulderCapGroupL = wrapArmor(this.shoulderL, [this.elbowL]);
     this.elbowArmorGroupR = wrapArmor(this.elbowR, [this.weaponMountR]);
@@ -2280,7 +2292,7 @@ export class FighterModel3D {
         : role === 'mecha_gunner'
         ? 0x1a1e26
         : role === 'colossus_tanker'
-        ? 0x1b1d21
+        ? 0x2a2d33
         : role === 'asura_titan'
         ? 0x19131c
         : role === 'arcane_weaver'
@@ -2288,14 +2300,20 @@ export class FighterModel3D {
         : 0x181a21
     );
     const shirtCol =
-      role === 'maharathi_warrior'
+      role === 'colossus_tanker'
+        ? new THREE.Color(0x2a2d33)
+        : role === 'maharathi_warrior'
         ? new THREE.Color(0xdca832)
         : roleBaseDark.clone().lerp(dyePrimary, 0.34);
     const pantsCol =
-      role === 'maharathi_warrior'
+      role === 'colossus_tanker'
+        ? new THREE.Color(0x2a2d33)
+        : role === 'maharathi_warrior'
         ? new THREE.Color(0x9e161a)
         : new THREE.Color(0x14161c).lerp(dyeSecondary, 0.24);
-    const skinCol = isArmoredSuit
+    const skinCol = role === 'colossus_tanker'
+      ? 0x2a2d33
+      : isArmoredSuit
       ? roleBaseDark.clone().lerp(dyePrimary, 0.2).getHex()
       : role === 'kalari_assassin' || role === 'arcane_weaver'
       ? 0x1c1820
@@ -3857,6 +3875,21 @@ export class FighterModel3D {
     const pulse = (awakening ? 1.55 : 0.78) + Math.sin(animTime * 2.4) * 0.24;
     for (const mat of this.emissiveMats) {
       mat.emissiveIntensity = hitFlash > 0.2 ? 2.0 : pulse;
+    }
+    if (this.colossusRig) {
+      const rig = this.colossusRig;
+      // Slow chest breathing under the plate stack
+      rig.chestGroup.scale.y = 1 + Math.sin(animTime * 1.6) * 0.015;
+      // Glow pulse 0.8–1.4x base (spec) with hit-flash override
+      const glowMul =
+        hitFlash > 0.2 ? 1.9 : awakening ? 1.4 : 1.1 + Math.sin(animTime * 2.4) * 0.3;
+      for (const g of rig.glowMats) g.mat.emissiveIntensity = g.base * glowMul;
+      // Hex shield: slow idle spin + brighter flash while blocking / special
+      rig.hexShield.rotation.y = animTime * 0.35;
+      const hexFlash =
+        blocking || anim === 'special' ? 1 : 0.12 + Math.sin(animTime * 1.7) * 0.12;
+      for (const m of rig.hexFillMats) m.opacity = 0.25 + hexFlash * 0.3;
+      for (const m of rig.hexEdgeMats) m.opacity = 0.55 + hexFlash * 0.4;
     }
     if (this.maharathiHalo) {
       this.maharathiHalo.rotation.y = animTime * (awakening ? 3.2 : 1.1);
