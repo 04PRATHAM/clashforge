@@ -17,6 +17,7 @@ import {
   GameSettings,
   MatchSummary,
 } from '../types/game';
+import { cgGameplayStart, cgGameplayStop } from '../utils/crazyGames';
 
 interface Props {
   mode: 'quick' | 'daily' | 'challenge' | 'campaign';
@@ -210,6 +211,12 @@ export const BattleScreen: React.FC<Props> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // CrazyGames: gameplay is inactive while the match is paused
+  useEffect(() => {
+    if (paused) cgGameplayStop();
+    else cgGameplayStart();
+  }, [paused]);
 
   const bindTouch = (action: string) => ({
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {

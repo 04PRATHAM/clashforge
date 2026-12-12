@@ -35,6 +35,7 @@ import {
   decodeFighterBuild,
   readChallengeTokenFromUrl,
 } from './utils/buildEncoder';
+import { cgGameplayStart, cgGameplayStop } from './utils/crazyGames';
 import {
   advanceCampaignProgress,
   clearAllLocalData,
@@ -121,6 +122,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     audioEngine.configure(settings.soundEnabled, settings.volume);
   }, [settings.soundEnabled, settings.volume]);
+
+  // CrazyGames gameplay lifecycle: active only during real combat
+  // (Arena / Daily Rift / Challenge / Campaign matches and the Training Dojo)
+  useEffect(() => {
+    if (screen === 'battle' || screen === 'tutorial') cgGameplayStart();
+    else cgGameplayStop();
+  }, [screen]);
 
   const handleUpdateActiveFighter = useCallback((next: FighterBuild) => {
     setActiveFighter(next);
