@@ -114,6 +114,8 @@ export class GameEngine {
     this.callbacks = callbacks;
 
     this.arena = ARENAS[config.arenaId];
+    this.camX = this.arena.width * 0.5;
+    this.camY = this.arena.height * 0.5;
     this.props = this.arena.props.map((p) => ({ ...p }));
     this.p1 = this.createRuntime('p1', config.p1Build, 260, 1);
     this.p2 = this.createRuntime('p2', config.p2Build, this.arena.width - 260, -1);
@@ -1414,7 +1416,8 @@ export class GameEngine {
         }
       }
 
-      if (f.abilityTimer <= 0 && !f.meteorSlamming) {
+      if (f.abilityTimer <= 0 && (!f.meteorSlamming || f.grounded)) {
+        f.meteorSlamming = false;
         f.abilityPhase = 'recovery';
         f.abilityTimer = def.recovery;
       }
@@ -1831,8 +1834,14 @@ export class GameEngine {
         defender.vy = kbY / defender.stats.weight;
         defender.grounded = false;
       }
-      // Cancel windup if interrupted
+      // Cancel windup or interrupted meteor slam
       if (defender.attackPhase === 'windup') defender.attackPhase = 'none';
+      if (defender.meteorSlamming || defender.abilityPhase === 'windup') {
+        defender.meteorSlamming = false;
+        defender.abilityPhase = 'none';
+        defender.activeAbilityId = null;
+        defender.activeAbilityIdx = null;
+      }
     } else if (hasSuperArmor) {
       this.effects.spawnDamageText(defender.x, defender.y - 102, 'UNSTOPPABLE!', '#ffd166');
     }

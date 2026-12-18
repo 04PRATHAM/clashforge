@@ -93,6 +93,26 @@ export const SettingsScreen: React.FC<Props> = ({
             </button>
           </div>
 
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <strong>Graphics: Aura Quality</strong>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                Particle density of fighter auras (Low = lighter on mobile GPUs)
+              </div>
+            </div>
+            <button
+              className={`cf-btn ${(settings.auraQuality ?? 'high') === 'high' ? 'cf-btn-primary' : 'cf-btn-ghost'}`}
+              onClick={() =>
+                onUpdate({
+                  ...settings,
+                  auraQuality: (settings.auraQuality ?? 'high') === 'high' ? 'low' : 'high',
+                })
+              }
+            >
+              {(settings.auraQuality ?? 'high') === 'high' ? 'High' : 'Low'}
+            </button>
+          </div>
+
           <div>
             <div style={{ fontWeight: 700, marginBottom: 8 }}>Default AI Difficulty</div>
             <div style={{ display: 'flex', gap: 8 }}>

@@ -134,6 +134,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchControls: 'auto',
   screenShake: true,
   inkOutline: false,
+  auraQuality: 'high',
 };
 
 export function loadSavedFighters(): FighterBuild[] {
@@ -213,7 +214,38 @@ export function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(KEYS.SETTINGS);
     if (raw) {
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const s = parsed as Record<string, unknown>;
+        return {
+          soundEnabled:
+            typeof s.soundEnabled === 'boolean' ? s.soundEnabled : DEFAULT_SETTINGS.soundEnabled,
+          volume:
+            typeof s.volume === 'number' && Number.isFinite(s.volume)
+              ? Math.max(0, Math.min(1, s.volume))
+              : DEFAULT_SETTINGS.volume,
+          defaultDifficulty:
+            s.defaultDifficulty === 'easy' ||
+            s.defaultDifficulty === 'normal' ||
+            s.defaultDifficulty === 'hard'
+              ? s.defaultDifficulty
+              : DEFAULT_SETTINGS.defaultDifficulty,
+          touchControls:
+            s.touchControls === 'auto' ||
+            s.touchControls === 'always' ||
+            s.touchControls === 'off'
+              ? s.touchControls
+              : DEFAULT_SETTINGS.touchControls,
+          screenShake:
+            typeof s.screenShake === 'boolean' ? s.screenShake : DEFAULT_SETTINGS.screenShake,
+          inkOutline:
+            typeof s.inkOutline === 'boolean' ? s.inkOutline : DEFAULT_SETTINGS.inkOutline,
+          auraQuality:
+            s.auraQuality === 'low' || s.auraQuality === 'high'
+              ? s.auraQuality
+              : DEFAULT_SETTINGS.auraQuality,
+        };
+      }
     }
   } catch {
     // ignore
@@ -229,12 +261,41 @@ export function saveSettings(settings: GameSettings): void {
   }
 }
 
+function normalizeDailyRecord(dateStr: string, entry: unknown): DailyRiftRecord {
+  const fallback: DailyRiftRecord = {
+    date: dateStr,
+    bestTimeSeconds: null,
+    attempts: 0,
+    victories: 0,
+  };
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return fallback;
+  const r = entry as Record<string, unknown>;
+  return {
+    date: typeof r.date === 'string' && r.date.length > 0 ? r.date : dateStr,
+    bestTimeSeconds:
+      typeof r.bestTimeSeconds === 'number' && Number.isFinite(r.bestTimeSeconds) && r.bestTimeSeconds >= 0
+        ? r.bestTimeSeconds
+        : null,
+    attempts:
+      typeof r.attempts === 'number' && Number.isFinite(r.attempts) && r.attempts >= 0
+        ? Math.floor(r.attempts)
+        : 0,
+    victories:
+      typeof r.victories === 'number' && Number.isFinite(r.victories) && r.victories >= 0
+        ? Math.floor(r.victories)
+        : 0,
+  };
+}
+
 export function loadDailyRecord(dateStr: string): DailyRiftRecord {
   try {
     const raw = localStorage.getItem(KEYS.DAILY_RECORDS);
     if (raw) {
-      const map = JSON.parse(raw) as Record<string, DailyRiftRecord>;
-      if (map[dateStr]) return map[dateStr];
+      const map: unknown = JSON.parse(raw);
+      if (map && typeof map === 'object' && !Array.isArray(map)) {
+        const entry = (map as Record<string, unknown>)[dateStr];
+        if (entry !== undefined) return normalizeDailyRecord(dateStr, entry);
+      }
     }
   } catch {
     // ignore
@@ -251,16 +312,16 @@ export function recordDailyResult(dateStr: string, won: boolean, durationSeconds
   let map: Record<string, DailyRiftRecord> = {};
   try {
     const raw = localStorage.getItem(KEYS.DAILY_RECORDS);
-    if (raw) map = JSON.parse(raw);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        map = parsed as Record<string, DailyRiftRecord>;
+      }
+    }
   } catch {
     map = {};
   }
-  const existing = map[dateStr] ?? {
-    date: dateStr,
-    bestTimeSeconds: null,
-    attempts: 0,
-    victories: 0,
-  };
+  const existing = normalizeDailyRecord(dateStr, map[dateStr]);
   existing.attempts += 1;
   let isNewBest = false;
   if (won) {

@@ -45,13 +45,13 @@ interface Props {
 
 type ArmorySlot = 'role' | 'weapon' | 'abilities' | 'element' | 'stats' | 'style';
 
-const AURA_OPTIONS: Array<{ id: AuraStyle; label: string }> = [
-  { id: 'cyber_circuit', label: 'Cyber Circuit' },
-  { id: 'chakra_mandala', label: 'Chakra Mandala' },
-  { id: 'ember_flare', label: 'Ember Flare' },
-  { id: 'lightning_halo', label: 'Lightning Halo' },
-  { id: 'void_rift', label: 'Void Rift' },
-  { id: 'frost_mist', label: 'Frost Mist' },
+const AURA_OPTIONS: Array<{ id: AuraStyle; label: string; svg: string }> = [
+  { id: 'cyber_circuit', label: 'Cyber Circuit', svg: 'M6 1.2 L10.2 3.6 L10.2 8.4 L6 10.8 L1.8 8.4 L1.8 3.6 Z' },
+  { id: 'chakra_mandala', label: 'Chakra Mandala', svg: 'M1.6 6 A4.4 4.4 0 0 1 10.4 6 A4.4 4.4 0 0 1 1.6 6 M4.4 6 A1.6 1.6 0 0 0 7.6 6 A1.6 1.6 0 0 0 4.4 6' },
+  { id: 'ember_flare', label: 'Ember Flare', svg: 'M6 1.2 C7.8 3.6 8.8 5 8.8 6.8 A2.8 2.8 0 0 1 3.2 6.8 C3.2 5 4.4 3.6 6 1.2 Z' },
+  { id: 'lightning_halo', label: 'Lightning Halo', svg: 'M7.2 1.2 L3.6 6.6 L5.8 6.6 L4.8 10.8 L8.4 5.4 L6.2 5.4 Z' },
+  { id: 'void_rift', label: 'Void Rift', svg: 'M6 6 C6 4.8 7.8 4.8 7.8 6.4 C7.8 8.6 4.4 8.8 4 6 C3.5 2.8 7.6 2.2 9.6 4.4' },
+  { id: 'frost_mist', label: 'Frost Mist', svg: 'M6 1.5 V10.5 M2.4 3.75 L9.6 8.25 M9.6 3.75 L2.4 8.25' },
 ];
 
 const CAPE_OPTIONS: Array<{ id: CapeStyle; label: string }> = [
@@ -832,6 +832,20 @@ export const ForgeScreen: React.FC<Props> = ({
                       style={{ padding: '8px 10px', fontSize: '0.7rem', width: '100%' }}
                       onClick={() => onChange({ ...fighter, aura: a.id })}
                     >
+                      <svg
+                        width="11"
+                        height="11"
+                        viewBox="0 0 12 12"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        style={{ marginRight: 5, verticalAlign: -1.5 }}
+                        aria-hidden="true"
+                      >
+                        <path d={a.svg} />
+                      </svg>
                       {a.label}
                     </button>
                   ))}

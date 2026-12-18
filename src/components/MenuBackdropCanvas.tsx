@@ -30,6 +30,8 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
     let composer: EffectComposer | null = null;
     let envTexture: THREE.Texture | null = null;
     let scene: THREE.Scene | null = null;
+    let p1: FighterModel3D | null = null;
+    let p2: FighterModel3D | null = null;
     let rafId = 0;
 
     const cleanupScene = () => {
@@ -63,8 +65,8 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
 
       const arena3d = new ArenaScene3D(scene, ARENAS.mythic_temple);
 
-      const p1 = new FighterModel3D(leftFighter);
-      const p2 = new FighterModel3D(rightFighter);
+      p1 = new FighterModel3D(leftFighter);
+      p2 = new FighterModel3D(rightFighter);
       scene.add(p1.group, p2.group);
 
       composer = new EffectComposer(renderer);
@@ -82,7 +84,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
 
         arena3d.update(t, dt, [], 0);
 
-        p1.updatePose({
+        p1?.updatePose({
           x: 1.45,
           y: 0,
           facing: 1,
@@ -91,7 +93,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
           awakening: false,
           grounded: true,
         });
-        p2.updatePose({
+        p2?.updatePose({
           x: 5.4,
           y: 0,
           facing: -1,
@@ -116,12 +118,16 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
 
       return () => {
         cancelAnimationFrame(rafId);
+        p1?.dispose();
+        p2?.dispose();
         cleanupScene();
         envTexture?.dispose();
         composer?.dispose();
         renderer?.dispose();
       };
     } catch {
+      p1?.dispose();
+      p2?.dispose();
       cleanupScene();
       envTexture?.dispose();
       composer?.dispose();

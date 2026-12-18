@@ -64,7 +64,8 @@ export function getDailyRiftBoss(date = new Date()): DailyRiftConfig {
   boss.name = `${prefix} ${noun}`;
   boss.title = `DAILY RIFT ANOMALY (${dateKey})`;
 
-  const arena: ArenaId = rng() > 0.5 ? 'mythic_temple' : 'cyber_rooftop';
+  const arenas: ArenaId[] = ['cyber_rooftop', 'mythic_temple', 'shattered_spire'];
+  const arena: ArenaId = arenas[Math.floor(rng() * arenas.length)];
   const diffRoll = rng();
   const difficulty: Difficulty = diffRoll > 0.55 ? 'hard' : 'normal';
 

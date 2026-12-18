@@ -279,6 +279,7 @@ export interface GameSettings {
   touchControls: 'auto' | 'always' | 'off';
   screenShake: boolean;
   inkOutline?: boolean;
+  auraQuality?: 'low' | 'high';
 }
 
 export interface DailyRiftRecord {

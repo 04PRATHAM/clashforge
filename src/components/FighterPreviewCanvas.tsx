@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { ELEMENTS } from '../data/elements';
 import { WEAPONS } from '../data/weapons';
 import { renderFighter } from '../game/FighterRenderer';
+import { AURA_COLOR, drawAura2D } from '../game3d/AuraEffects';
 import { createBrushedMetalTexture } from '../game3d/CharacterTextures';
 import { preloadBaseCharacterGltf } from '../game3d/BaseModelLoader';
 import { FighterModel3D } from '../game3d/FighterModel3D';
@@ -23,7 +24,10 @@ interface Props {
   inkOutline?: boolean;
 }
 
+let cachedSoftGroundShadowTex: THREE.CanvasTexture | null = null;
+
 function createSoftGroundShadowTexture(): THREE.CanvasTexture {
+  if (cachedSoftGroundShadowTex) return cachedSoftGroundShadowTex;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -36,6 +40,7 @@ function createSoftGroundShadowTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
+  cachedSoftGroundShadowTex = tex;
   return tex;
 }
 
@@ -113,7 +118,6 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
 
         const camera = new THREE.PerspectiveCamera(34, width / height, 0.1, 45);
 
-        const elem = ELEMENTS[build.element];
         // Studio Lighting: soft ambient hemi + warm key + dual opposing cool & warm rim lights
         const hemi = new THREE.HemisphereLight(0x8ea8d8, 0x0a0d14, 0.72);
         const key = new THREE.DirectionalLight(0xfff1dc, 1.7);
@@ -162,12 +166,15 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
 
         const ring = new THREE.Mesh(
           new THREE.TorusGeometry(1.4, 0.022, 8, 36),
-          new THREE.MeshBasicMaterial({ color: new THREE.Color(elem.color), transparent: true, opacity: 0.72 })
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(AURA_COLOR[build.aura]), transparent: true, opacity: 0.72 })
         );
         ring.rotation.x = Math.PI * 0.5;
         scene.add(ring);
 
-        model = new FighterModel3D(build, { inkOutline: resolveInkOutline });
+        model = new FighterModel3D(build, {
+          inkOutline: resolveInkOutline,
+          auraQuality: loadSettings().auraQuality ?? 'high',
+        });
         scene.add(model.group);
 
         // Expand Box3 only over currently visible fighter meshes so outlines/hidden VFX don't skew framing
@@ -246,7 +253,7 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
           });
 
           // Apply user 360-degree drag rotation or gentle showcase turntable sway
-          model.group.rotation.y += dragRotRef.current + Math.sin(t * 0.6) * 0.15;
+          model.group.rotation.y = dragRotRef.current + Math.sin(t * 0.6) * 0.15;
           renderer?.render(scene!, camera);
           rafId = requestAnimationFrame(draw);
         };
@@ -298,20 +305,14 @@ export const FighterPreviewCanvas: React.FC<Props> = ({
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, width, height);
 
-      ctx.save();
-      ctx.translate(width / 2, feetY);
-      ctx.scale(1, 0.3);
-      ctx.rotate(t * 0.6);
-      ctx.strokeStyle = `${elem.color}88`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, 76, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = `${build.colors.secondary}66`;
-      ctx.beginPath();
-      ctx.arc(0, 0, 52, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      // Per-style 2D aura with element glow under the fighter's feet
+      drawAura2D(ctx, build.aura, AURA_COLOR[build.aura], elem.color, {
+        t,
+        x: width / 2,
+        y: feetY,
+        scale: scaleToUse,
+        awake: awakening,
+      });
 
       const attackProg = anim === 'attack' || anim === 'kick' ? (t * 1.4) % 1 : 0;
 

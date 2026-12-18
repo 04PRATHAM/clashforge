@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ELEMENTS } from '../data/elements';
 import { ROLES } from '../data/roles';
-import { AttackVariant, AuraStyle, FighterAnimState, FighterBuild, WeaponId } from '../types/game';
+import { AttackVariant, FighterAnimState, FighterBuild, WeaponId } from '../types/game';
 import {
   ArmorVeinPattern,
   createArmorClothTexture,
@@ -18,6 +18,21 @@ import { blendToReference, referenceArchetype, ReferenceArchetype, REFERENCE_ARM
 import { getCachedBaseCharacterGltf, preloadBaseCharacterGltf, cloneBaseCharacterInstance } from './BaseModelLoader';
 import { buildGltfFaceMaskOverlay, buildRedesignedRoleOverlay, ColossusRig, RoleArmorContext } from './RoleArmorBuilder';
 import { buildSkinnedBody, SkinnedJoint, SkinnedPart } from './SkinnedBody';
+import { AURA_COLOR, createAura, type AuraFx, type AuraQuality } from './AuraEffects';
+import {
+  WEAPON_GRIPS,
+  resolveWeaponPose,
+  splitArmPose,
+  fingerCurlEuler,
+  gripCurlAmount,
+  solveArmIK,
+  type ArmPose,
+  type FingerName,
+  type GripId,
+  type ResolvedArmPose,
+  type Seat,
+  type WeaponGripSpec,
+} from './WeaponGrips';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // ---- Attack motion easing helpers (weighty realistic timing) ----
@@ -29,7 +44,6 @@ const smoothstep = (p: number): number => { const c = clamp01(p); return c * c *
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
-const _vD = new THREE.Vector3();
 const _xAxis = new THREE.Vector3();
 const _yAxis = new THREE.Vector3();
 const _zAxis = new THREE.Vector3();
@@ -39,16 +53,6 @@ const _mLocal = new THREE.Matrix4();
 const _mGroupInv = new THREE.Matrix4();
 const _mWorldTarget = new THREE.Matrix4();
 const _sTemp = new THREE.Vector3();
-
-// Emissive color for each selectable Aura pattern (shown as an orbiting halo around the fighter)
-const AURA_COLOR: Record<AuraStyle, string> = {
-  cyber_circuit: '#00f0ff',
-  chakra_mandala: '#ffd166',
-  ember_flare: '#ff6b00',
-  lightning_halo: '#4cc9f0',
-  void_rift: '#c77dff',
-  frost_mist: '#06d6a0',
-};
 
 export interface FighterPose3D {
   x: number;
@@ -491,6 +495,9 @@ export function buildWeaponMesh3D(
       // floating on the raised index finger
       const fingerGroup = new THREE.Group();
       fingerGroup.position.set(0.13, 0.52, 0.03);
+      // Lay the disc flat (normal +Y) so the Y-spin rotates it like a disc
+      // spinning on the fingertip instead of tumbling end-over-end.
+      fingerGroup.rotation.x = -Math.PI * 0.5;
 
       // Plasma rim (glowing outer ring)
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.05, 10, 36), coreMat);
@@ -710,11 +717,35 @@ export class FighterModel3D {
   private kneeR: THREE.Group;
   private weaponMountR: THREE.Group;
   private weaponMountL: THREE.Group;
+  /** Mount the main weapon mesh is parented to (seat enforcement reads its world frame). */
+  private weaponMountMain: THREE.Group | null = null;
+  /** Last resolveWeaponPose output; the seat block blends toward the spec'd carry axis with it. */
+  private lastResolved: ResolvedArmPose | null = null;
   private weaponMainMesh: THREE.Group;
   private weaponTipAnchor: THREE.Object3D | null = null; // tracks the blade/head tip for weapon-led VFX
   private weaponScale = 1; // base construction scale (heavy weapons are larger)
   private weaponOffMesh: THREE.Group | null = null; // second mesh for dual-wield (left hand)
   private chakramFinger!: THREE.Group; // raised-index-finger mount for Sudarshana Chakram
+  private forearmMountR: THREE.Group | null = null; // shield / chain style forearm mounts
+  private forearmMountL: THREE.Group | null = null;
+  // --- glTF per-weapon arm & hand override (docs/WEAPON_GRIPS.md §2.4) ---
+  // Constant frames captured at attach so pose angles reproduce the procedural
+  // joint convention (shX=0 → arm at rest reference) on the Quaternius bones.
+  private armKU: Record<'R' | 'L', THREE.Quaternion> = { R: new THREE.Quaternion(), L: new THREE.Quaternion() };
+  private armKL: Record<'R' | 'L', THREE.Quaternion> = { R: new THREE.Quaternion(), L: new THREE.Quaternion() };
+  private armKW: Record<'R' | 'L', THREE.Quaternion> = { R: new THREE.Quaternion(), L: new THREE.Quaternion() };
+  private fingerRestQ = new Map<string, THREE.Quaternion>();
+  /** Rest-pose curl axis per finger phalanx (bone-local), sign-tested toward the palm. */
+  private fingerCurlAxis = new Map<string, THREE.Vector3>();
+  /** Numeric grip check (Step 2): fingertip→palm distance before/after a probe curl. */
+  public fingerCurlEvidence: { bone: string; before: number; after: number; pass: boolean }[] = [];
+  private armOverrideW = 0;
+  private lastOverrideTime = -1;
+  // Torso premultiply bookkeeping: clips don't animate Hips rotation (and may
+  // skip other torso bones), so each frame's write must be undone before the
+  // next one or the rotation accumulates and spins the fighter.
+  private torsoBase = new Map<string, THREE.Quaternion>();
+  private torsoApplied = new Map<string, THREE.Quaternion>();
   private capeGroup: THREE.Group;
   private capeSegments: THREE.Group[] = [];
   private hangingDetails: THREE.Group[] = [];
@@ -733,9 +764,8 @@ export class FighterModel3D {
   private contactShadow: THREE.Mesh;
   private inkOutlineMat: THREE.MeshBasicMaterial | null = null;
   private inkOutlineMeshes: THREE.Object3D[] = [];
-  // Anime-style energy aura: rising flame wisps, ground chakra ring, body rim glow & afterimages
-  private energyWisps: Array<{ mesh: THREE.Mesh; baseY: number; phase: number; speed: number }> = [];
-  private groundRing!: THREE.Group;
+  // Per-style energy aura (shape + motion from AuraEffects) & dash afterimages
+  private auraFx: AuraFx | null = null;
   private legLen: number;
   private torsoH = 0.96;
   private armorRoleMats!: RoleArmorContext['mats'];
@@ -765,9 +795,6 @@ export class FighterModel3D {
   private gltfInkOutlines: THREE.Object3D[] = [];
   private inkOutlineEnabled = false;
   private disposed = false;
-  private ringOuter!: THREE.Mesh;
-  private ringInner!: THREE.Mesh;
-  private rimGlowMats: THREE.MeshBasicMaterial[] = [];
   private afterimageGroup!: THREE.Group;
   private afterimageMats: THREE.MeshBasicMaterial[] = [];
   // Continuous skinned body: joint Groups -> mirrored Bones (assigned by buildSkinnedBody)
@@ -780,7 +807,7 @@ export class FighterModel3D {
   private prevY = 0;
   private build: FighterBuild;
 
-  constructor(build: FighterBuild, options?: { inkOutline?: boolean }) {
+  constructor(build: FighterBuild, options?: { inkOutline?: boolean; auraQuality?: AuraQuality }) {
     this.build = build;
     this.baseGlowColor = new THREE.Color(build.colors.glow);
     this.group = new THREE.Group();
@@ -1003,8 +1030,8 @@ export class FighterModel3D {
       sashClothMat,
     };
 
-    // Anime-style energy aura (rising flame wisps, ground chakra ring, body rim glow & dash afterimages)
-    this.initEnergySystem(build, elem.color);
+    // Per-style energy aura (distinct shape + motion per pattern) & dash afterimages
+    this.initEnergySystem(build, elem.color, options?.auraQuality ?? 'high');
 
     // 1. Pelvis + Draped Coat / Nomad Split Skirt Tails (zero round donuts!)
     this.pelvis = new THREE.Group();
@@ -1792,7 +1819,12 @@ export class FighterModel3D {
       mount.position.set(0, -0.5, 0.02);
       elbow.add(mount);
 
-      return { shoulder, elbow, mount };
+      // Mid-forearm mount for strapped styles (tower shield, grappling chain).
+      const forearmMount = new THREE.Group();
+      forearmMount.position.set(0, -0.26, 0.03);
+      elbow.add(forearmMount);
+
+      return { shoulder, elbow, mount, forearmMount };
     };
 
     const armR = makeArm(1);
@@ -1800,9 +1832,11 @@ export class FighterModel3D {
     this.shoulderR = armR.shoulder;
     this.elbowR = armR.elbow;
     this.weaponMountR = armR.mount;
+    this.forearmMountR = armR.forearmMount;
     this.shoulderL = armL.shoulder;
     this.elbowL = armL.elbow;
     this.weaponMountL = armL.mount;
+    this.forearmMountL = armL.forearmMount;
 
     // Scale up heavy weapons so they look massive and imposing in character hands!
     const heavyScaleWeapons: WeaponId[] = [
@@ -1823,17 +1857,35 @@ export class FighterModel3D {
     this.weaponTipAnchor = new THREE.Object3D();
     this.weaponTipAnchor.position.set(0, tipY * 0.94, 0);
     this.weaponMainMesh.add(this.weaponTipAnchor);
-    this.weaponMainMesh.rotation.x = Math.PI * 0.5;
-    this.weaponMainMesh.scale.setScalar(wpnScale);
+
+    // Mount routing + base seat from the data table (docs/WEAPON_GRIPS.md §4).
+    // Both render paths overwrite this every frame; it seeds construction-time
+    // transforms (tip anchor, procedural fallback resets).
+    const gripSpec = WEAPON_GRIPS[build.weapon];
+    const mainMount =
+      gripSpec.mount === 'left'
+        ? this.weaponMountL
+        : gripSpec.mount === 'forearmR'
+          ? this.forearmMountR!
+          : gripSpec.mount === 'forearmL'
+            ? this.forearmMountL!
+            : this.weaponMountR;
+    const seat = gripSpec.seat;
+    this.weaponMainMesh.rotation.set(seat.rot[0], seat.rot[1], seat.rot[2]);
+    this.weaponMainMesh.position.set(seat.pos[0], seat.pos[1], seat.pos[2]);
+    this.weaponMainMesh.scale.setScalar(wpnScale * (seat.scale ?? 1));
     if (build.weapon === 'sudarshana_chakram') {
       this.chakramFinger = (this.weaponMainMesh as any).userData.chakramFinger;
     }
-    this.weaponMountR.add(this.weaponMainMesh);
+    mainMount.add(this.weaponMainMesh);
+    this.weaponMountMain = mainMount;
 
-    if (build.weapon === 'twin_daggers' || build.weapon === 'bagh_nakh') {
+    if (gripSpec.mount === 'dual' && gripSpec.offhandSeat) {
+      const offSeat = gripSpec.offhandSeat;
       const offWeapon = buildWeaponMesh3D(build.weapon, elem.color, build.colors.glow);
-      offWeapon.rotation.x = Math.PI * 0.5;
-      offWeapon.scale.setScalar(wpnScale);
+      offWeapon.rotation.set(offSeat.rot[0], offSeat.rot[1], offSeat.rot[2]);
+      offWeapon.position.set(offSeat.pos[0], offSeat.pos[1], offSeat.pos[2]);
+      offWeapon.scale.setScalar(wpnScale * (offSeat.scale ?? 1));
       this.weaponMountL.add(offWeapon);
       this.weaponOffMesh = offWeapon;
     }
@@ -2214,6 +2266,94 @@ export class FighterModel3D {
     this.gltfRoot = cloned.root;
     this.gltfBones = cloned.bones;
 
+    // Capture rest frames for the per-weapon arm/hand override
+    // (docs/WEAPON_GRIPS.md §2.4). Runs before any mixer update, so bone
+    // transforms are still the bind pose.
+    cloned.root.updateMatrixWorld(true);
+    const restWorldQ = (name: string): THREE.Quaternion | null => {
+      const b = this.gltfBones.get(name) ?? this.gltfBones.get(name.replace(/\./g, ''));
+      return b ? b.getWorldQuaternion(new THREE.Quaternion()) : null;
+    };
+    const chestRest = restWorldQ('Chest');
+    if (chestRest) {
+      for (const side of ['R', 'L'] as const) {
+        const up = restWorldQ(`UpperArm.${side}`);
+        const lo = restWorldQ(`LowerArm.${side}`);
+        const wr = restWorldQ(`Wrist.${side}`);
+        if (up && lo && wr) {
+          this.armKU[side].copy(chestRest).invert().multiply(up);
+          this.armKL[side].copy(up).invert().multiply(lo);
+          this.armKW[side].copy(lo).invert().multiply(wr);
+        }
+      }
+    }
+    for (const b of this.gltfBones.values()) {
+      if (/^(Index|Middle|Ring|Pinky)[1-4]\.[RL]$|^Thumb[1-3]\.[RL]$/.test(b.name)) {
+        this.fingerRestQ.set(b.name, b.quaternion.clone());
+      }
+    }
+
+    // Step 2 — per-finger curl axis from the REST frames (never assume a fixed
+    // local axis): axis = fingerDir × palmNormal, sign-tested so the distal
+    // fingertip moves toward the palm center under a probe curl. Evidence is
+    // kept as the numeric grip check (fingerCurlEvidence).
+    const boneOf = (name: string): THREE.Bone | undefined =>
+      this.gltfBones.get(name) ?? this.gltfBones.get(name.replace(/\./g, ''));
+    const restPos = (name: string): THREE.Vector3 | null => {
+      const b = boneOf(name);
+      return b ? b.getWorldPosition(new THREE.Vector3()) : null;
+    };
+    const PHALANX_N: Record<string, number> = { Index: 4, Middle: 4, Ring: 4, Pinky: 4, Thumb: 3 };
+    this.fingerCurlEvidence = [];
+    for (const side of ['R', 'L'] as const) {
+      const bases: THREE.Vector3[] = [];
+      for (const f of ['Index', 'Middle', 'Ring', 'Pinky']) {
+        const p = restPos(`${f}1.${side}`);
+        if (!p) break;
+        bases.push(p);
+      }
+      if (bases.length !== 4) continue;
+      const palmCenter = bases[0].clone().add(bases[1]).add(bases[2]).add(bases[3]).multiplyScalar(0.25);
+      const across = new THREE.Vector3().subVectors(bases[0], bases[2]); // index − ring
+      const along = new THREE.Vector3().subVectors(bases[1], restPos(`Wrist.${side}`)!); // mid1 − wrist
+      const palmN = new THREE.Vector3().crossVectors(across, along);
+      if (palmN.lengthSq() < 1e-10) continue;
+      palmN.normalize();
+      for (const finger of Object.keys(PHALANX_N)) {
+        const nPhal = PHALANX_N[finger];
+        const base = restPos(`${finger}1.${side}`);
+        const tipB = boneOf(`${finger}${nPhal}.${side}`);
+        if (!base || !tipB) continue;
+        const tip = tipB.getWorldPosition(new THREE.Vector3());
+        const fDir = new THREE.Vector3().subVectors(tip, base);
+        if (fDir.lengthSq() < 1e-10) continue;
+        fDir.normalize();
+        const axis = new THREE.Vector3().crossVectors(fDir, palmN);
+        if (axis.lengthSq() < 1e-10) continue;
+        axis.normalize();
+        // Probe both signs about the base joint; keep the one that closes the gap.
+        const lever = new THREE.Vector3().subVectors(tip, base);
+        const probe = 0.6;
+        const tPos = lever.clone().applyQuaternion(new THREE.Quaternion().setFromAxisAngle(axis, probe)).add(base);
+        const axisNeg = axis.clone().negate();
+        const tNeg = lever.clone().applyQuaternion(new THREE.Quaternion().setFromAxisAngle(axisNeg, probe)).add(base);
+        const d0 = tip.distanceTo(palmCenter);
+        const dPos = tPos.distanceTo(palmCenter);
+        const dNeg = tNeg.distanceTo(palmCenter);
+        const usePos = dPos <= dNeg;
+        const dAfter = usePos ? dPos : dNeg;
+        if (!usePos) axis.copy(axisNeg);
+        this.fingerCurlEvidence.push({ bone: `${finger}.${side}`, before: d0, after: dAfter, pass: dAfter < d0 });
+        // Same world axis, converted into each phalanx's own rest frame.
+        for (let i = 1; i <= nPhal; i++) {
+          const pb = boneOf(`${finger}${i}.${side}`);
+          if (!pb) continue;
+          const inv = pb.getWorldQuaternion(new THREE.Quaternion()).invert();
+          this.fingerCurlAxis.set(pb.name, axis.clone().applyQuaternion(inv));
+        }
+      }
+    }
+
     const targetHeight = this.legLen * 2 + this.torsoH;
     this.gltfScale = targetHeight / 1.85;
     const isTankOrTitan =
@@ -2432,7 +2572,7 @@ export class FighterModel3D {
       this.blockShield,
       this.slashArc,
       this.awakenGroup,
-      this.groundRing,
+      ...(this.auraFx ? [this.auraFx.group] : []),
       this.afterimageGroup,
       this.contactShadow,
       ...this.jetFlames,
@@ -2512,85 +2652,22 @@ export class FighterModel3D {
   }
 
   /**
-   * Anime-style energy aura system.
-   * Replaces the old bubble-sphere halo with:
-   *  - 25-35 rising flickering flame wisps (AdditiveBlending) around feet, shoulders & weapon
-   *  - A flat glowing concentric Mandala ring on the floor beneath the fighter (pulses outward)
-   *  - Subtle emissive rim-light boost on armor edges
-   *  - Floating translucent afterimage silhouettes during dash / attack
+   * Per-style energy aura + dash afterimages.
+   *  - Distinct floor shape & particle motion per AuraStyle (see AuraEffects)
+   *  - Floating translucent afterimage silhouettes during dash
    * Everything is additive & translucent so the warrior's body & weapon stay 100% visible.
    */
-  private initEnergySystem(build: FighterBuild, elemColor: string): void {
-    const color = new THREE.Color(elemColor);
+  private initEnergySystem(build: FighterBuild, elemColor: string, quality: AuraQuality): void {
+    // ---- Per-style aura (floor shape + particles), flush on the deck ----
+    this.auraFx = createAura(build.aura, AURA_COLOR[build.aura], quality, elemColor);
+    this.group.add(this.auraFx.group);
 
-    // ---- Ground chakra / energy ring (flat on the floor beneath the fighter) ----
-    this.groundRing = new THREE.Group();
-    const ringMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.55,
-      side: THREE.DoubleSide,
-    });
-    const ringInnerMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.3,
-      side: THREE.DoubleSide,
-    });
-    this.ringOuter = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 16), ringMat);
-    this.ringOuter.rotation.x = -Math.PI * 0.5;
-    this.ringOuter.position.y = 0.02;
-    this.groundRing.add(this.ringOuter);
-    this.ringInner = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.34, 12), ringInnerMat);
-    this.ringInner.rotation.x = -Math.PI * 0.5;
-    this.ringInner.position.y = 0.025;
-    this.groundRing.add(this.ringInner);
-    this.group.add(this.groundRing);
-
-    // ---- Rising flame wisps (25-35 particles, AdditiveBlending) ----
-    const wispCount = build.aura === 'ember_flare' ? 30 : 28;
-    const wispMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.7,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    for (let i = 0; i < wispCount; i++) {
-      const ang = (i / wispCount) * Math.PI * 2;
-      const radius = 0.55 + Math.random() * 0.55;
-      const baseY = 0.08 + Math.random() * 0.45;
-      const mesh = new THREE.Mesh(
-        new THREE.ConeGeometry(0.018, 0.24 + Math.random() * 0.22, 5),
-        wispMat
-      );
-      mesh.position.set(Math.cos(ang) * radius, baseY, Math.sin(ang) * radius);
-      mesh.scale.y = 0.5 + Math.random() * 0.5;
-      this.group.add(mesh);
-      this.energyWisps.push({
-        mesh,
-        baseY,
-        phase: Math.random() * Math.PI * 2,
-        speed: 1.2 + Math.random() * 1.6,
-      });
-    }
-
-    // ---- Body rim glow (subtle emissive boost on armor edges) ----
-    this.rimGlowMats = [];
-    const rimMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.45,
-      side: THREE.DoubleSide,
-    });
-    this.rimGlowMats.push(rimMat);
-
-    // ---- Afterimage silhouettes (dash / attack) ----
+    // ---- Afterimage silhouettes (dash) ----
     this.afterimageGroup = new THREE.Group();
     this.afterimageGroup.visible = false;
     // Translucent body ghost that trails during dash / attack
     const ghostMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(AURA_COLOR[build.aura] ?? elemColor),
+      color: new THREE.Color(AURA_COLOR[build.aura]),
       transparent: true,
       opacity: 0.28,
       blending: THREE.AdditiveBlending,
@@ -2637,8 +2714,6 @@ export class FighterModel3D {
       0.18,
       0.85 - groundOffset * 0.16
     );
-    // Keep the aura ring flush on the ground plane beneath feet
-    this.groundRing.position.y = 0.012;
 
     const floatOffset = role.silhouette.floatOffset > 0 ? Math.sin(animTime * 3.5) * 0.14 + 0.18 : 0;
     const wpn = this.build.weapon;
@@ -3390,22 +3465,29 @@ export class FighterModel3D {
         }
       }
       // -----------------------------------------------------------------------
-      // Shared weapon-mesh transform (applied after the switch)
+      // Shared weapon-mesh transform (applied after the switch).
+      // Base = WEAPON_GRIPS seat; w* values are additive deltas on top.
       // -----------------------------------------------------------------------
       if (this.weaponMainMesh) {
-        this.weaponMainMesh.rotation.y = wSpinY;
-        this.weaponMainMesh.rotation.z = wRotZ;
-        this.weaponMainMesh.rotation.x = Math.PI * 0.5 + wRotX;
-        this.weaponMainMesh.position.y = wBopY;
-        this.weaponMainMesh.scale.setScalar(this.weaponScale * wScale);
+        const seat = WEAPON_GRIPS[wpn].seat;
+        this.weaponMainMesh.rotation.set(
+          seat.rot[0] + wRotX,
+          seat.rot[1] + wSpinY,
+          seat.rot[2] + wRotZ
+        );
+        this.weaponMainMesh.position.set(seat.pos[0], seat.pos[1] + wBopY, seat.pos[2]);
+        this.weaponMainMesh.scale.setScalar(this.weaponScale * (seat.scale ?? 1) * wScale);
       }
       // Dual-wield: animate left-hand weapon mesh independently (opposed/mirrored to right)
-      if (this.weaponOffMesh && (wpn === 'twin_daggers' || wpn === 'bagh_nakh')) {
-        this.weaponOffMesh.rotation.y = -wSpinY * 0.75;
-        this.weaponOffMesh.rotation.z = -wRotZ * 0.75;
-        this.weaponOffMesh.rotation.x = Math.PI * 0.5 + wRotX * 0.5;
-        this.weaponOffMesh.position.y = wBopY * 0.6;
-        this.weaponOffMesh.scale.setScalar(this.weaponScale * wScale);
+      if (this.weaponOffMesh && WEAPON_GRIPS[wpn].offhandSeat) {
+        const os = WEAPON_GRIPS[wpn].offhandSeat!;
+        this.weaponOffMesh.rotation.set(
+          os.rot[0] + wRotX * 0.5,
+          os.rot[1] - wSpinY * 0.75,
+          os.rot[2] - wRotZ * 0.75
+        );
+        this.weaponOffMesh.position.set(os.pos[0], os.pos[1] + wBopY * 0.6, os.pos[2]);
+        this.weaponOffMesh.scale.setScalar(this.weaponScale * (os.scale ?? 1) * wScale);
       }
     } else if (anim === 'special') {
       torsoY = Math.sin(animTime * 12) * 0.4;
@@ -3475,7 +3557,9 @@ export class FighterModel3D {
       // Wind-up: revs to hyper-speed, expands slightly
       const isWindup = attackPhase === 'windup';
       const spinSpeed = isWindup ? 44 : anim === 'idle' || anim === 'run' ? 16 : 6;
-      this.weaponMainMesh.rotation.y = animTime * spinSpeed;
+      const cs = WEAPON_GRIPS[wpn].seat;
+      this.weaponMainMesh.rotation.set(cs.rot[0], animTime * spinSpeed, cs.rot[2]);
+      this.weaponMainMesh.position.set(cs.pos[0], cs.pos[1], cs.pos[2]);
       // Finger float bob
       if (this.chakramFinger) {
         const bob = Math.sin(animTime * (isWindup ? 7 : 4)) * (isWindup ? 0.1 : 0.05);
@@ -3489,13 +3573,18 @@ export class FighterModel3D {
         this.weaponMainMesh.scale.setScalar(this.weaponScale);
       }
     } else if (anim !== 'attack') {
-      // Reset to construction-time orientation + neutral scale when not attacking
-      // (during attacks, the per-weapon block already applied its own transform at the end)
-      this.weaponMainMesh.rotation.z = 0;
-      this.weaponMainMesh.rotation.x = Math.PI * 0.5;
-      this.weaponMainMesh.rotation.y = 0;
-      this.weaponMainMesh.position.y = 0;
-      this.weaponMainMesh.scale.setScalar(this.weaponScale);
+      // Reset to the WEAPON_GRIPS seat + neutral scale when not attacking
+      // (during attacks, the shared block already applied seat + w* deltas)
+      const seat = WEAPON_GRIPS[wpn].seat;
+      this.weaponMainMesh.rotation.set(seat.rot[0], seat.rot[1], seat.rot[2]);
+      this.weaponMainMesh.position.set(seat.pos[0], seat.pos[1], seat.pos[2]);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * (seat.scale ?? 1));
+      if (this.weaponOffMesh && WEAPON_GRIPS[wpn].offhandSeat) {
+        const os = WEAPON_GRIPS[wpn].offhandSeat!;
+        this.weaponOffMesh.rotation.set(os.rot[0], os.rot[1], os.rot[2]);
+        this.weaponOffMesh.position.set(os.pos[0], os.pos[1], os.pos[2]);
+        this.weaponOffMesh.scale.setScalar(this.weaponScale * (os.scale ?? 1));
+      }
     }
 
     // Multi-segment physics-driven cloth cape / scarf flutter
@@ -3610,6 +3699,11 @@ export class FighterModel3D {
     this.group.updateMatrixWorld(true);
     _mGroupInv.copy(this.group.matrixWorld).invert();
 
+    // Per-weapon arm/hand override (docs/WEAPON_GRIPS.md §2.4). Runs between the
+    // clip evaluation and ALL bone-position reads below so mounts, armor and the
+    // weapon seat see the overridden skeleton. May refresh world matrices once.
+    this.applyGltfWeaponOverride(pose, getBone);
+
     // Sync armor & weapon pivots onto Quaternius bone world transforms
     const pHips = boneLocalPos('Hips', new THREE.Vector3());
     const pAbd = boneLocalPos('Abdomen', new THREE.Vector3());
@@ -3637,7 +3731,7 @@ export class FighterModel3D {
     const pFootL = boneLocalPos('Foot.L', new THREE.Vector3());
 
     const torsoXVec = _vC.subVectors(pShL, pShR).normalize();
-    const torsoUp = _vD.subVectors(pNeck, pAbd).normalize();
+    const torsoUp = new THREE.Vector3().subVectors(pNeck, pAbd).normalize();
     const torsoFwd = new THREE.Vector3().crossVectors(torsoXVec, torsoUp);
     if (torsoFwd.lengthSq() < 1e-5) torsoFwd.set(0, 0, 1);
     torsoFwd.normalize();
@@ -3763,69 +3857,370 @@ export class FighterModel3D {
     this.capeGroup.position.set(0, torsoLen * 0.92, -0.125 * this.gltfScale * this.gltfDepthStretch);
     this.slashArc.position.set(0.1, torsoLen * 0.65, 0.3);
 
-    // Exact in-hand grip placement & alignment per weapon type
+    // Exact in-hand grip placement from the WEAPON_GRIPS seat table
+    // (docs/WEAPON_GRIPS.md §4). Chakram keeps its fingertip spin/bob animation.
+    const gripSeat = WEAPON_GRIPS[wpn];
+    // Carry-axis enforcement: the spec'd weapon angle (0=fwd, 90=up…) was
+    // never wired to the mesh — orientation used to emerge from the forearm
+    // direction alone. While ikBlend is active, blend the seat toward a frame
+    // whose `aim` vector hits that angle, pivoting about the seat's design
+    // point so the palm stays on the grip; fades out through attack phases.
+    const res = this.lastResolved;
+    const wgt = res ? Math.max(0, Math.min(1, res.ikBlend)) : 0;
+    let rw: THREE.Quaternion | null = null;
+    if (res && res.axis != null && wgt > 0.001) {
+      const aRad = THREE.MathUtils.degToRad(res.axis);
+      const aimW = new THREE.Vector3()
+        .copy(torsoFwd)
+        .multiplyScalar(Math.cos(aRad))
+        .addScaledVector(torsoUp, Math.sin(aRad))
+        .normalize();
+      const rollW = new THREE.Vector3().copy((gripSeat.rollTo ?? 'fwd') === 'up' ? torsoUp : torsoFwd);
+      const aimL = new THREE.Vector3().fromArray(gripSeat.aim ?? [0, 1, 0]).normalize();
+      const rollL = new THREE.Vector3().fromArray(gripSeat.roll ?? [0, 0, 1]);
+      rollL.addScaledVector(aimL, -rollL.dot(aimL));
+      if (rollL.lengthSq() < 1e-8) rollL.set(1, 0, 0).addScaledVector(aimL, -aimL.x);
+      rollL.normalize();
+      rollW.addScaledVector(aimW, -rollW.dot(aimW));
+      if (rollW.lengthSq() < 1e-8) rollW.set(1, 0, 0).addScaledVector(aimW, -aimW.x);
+      rollW.normalize();
+      const mE = new THREE.Matrix4().makeBasis(
+        aimL,
+        rollL,
+        new THREE.Vector3().crossVectors(aimL, rollL)
+      );
+      const mF = new THREE.Matrix4().makeBasis(
+        aimW,
+        rollW,
+        new THREE.Vector3().crossVectors(aimW, rollW)
+      );
+      rw = new THREE.Quaternion().setFromRotationMatrix(mF.multiply(mE.transpose()));
+    }
+    const seatMesh = (mesh: THREE.Group, seat: Seat, mount: THREE.Group | null) => {
+      const seatQ = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(seat.rot[0], seat.rot[1], seat.rot[2], 'XYZ')
+      );
+      const seatP = new THREE.Vector3(seat.pos[0], seat.pos[1], seat.pos[2]);
+      if (rw && mount) {
+        // rw and the seat offsets are group-local (torsoFwd/up come from
+        // boneLocalPos), but the mount frame is true-world — premultiply by the
+        // group's world rotation so a rotated model root (preview sway, battle
+        // facing ±72°) can't skew the enforced orientation or slide the grip
+        // pivot off the palm.
+        const groupQ = this.group.getWorldQuaternion(new THREE.Quaternion());
+        const rwWorld = rw.clone().premultiply(groupQ);
+        const invMount = mount.getWorldQuaternion(new THREE.Quaternion()).invert();
+        const localQ = invMount.clone().multiply(rwWorld);
+        const localP = seatP
+          .clone()
+          .applyQuaternion(seatQ.clone().invert())
+          .applyQuaternion(rwWorld)
+          .applyQuaternion(invMount);
+        mesh.quaternion.copy(seatQ.slerp(localQ, wgt));
+        mesh.position.copy(seatP.lerp(localP, wgt));
+      } else {
+        mesh.quaternion.copy(seatQ);
+        mesh.position.copy(seatP);
+      }
+      mesh.scale.setScalar(this.weaponScale * (seat.scale ?? 1));
+    };
     if (wpn === 'sudarshana_chakram') {
       const isWindup = attackPhase === 'windup';
       const spinSpeed = isWindup ? 44 : anim === 'idle' || anim === 'run' ? 16 : 6;
-      this.weaponMainMesh.rotation.set(Math.PI * 0.28, animTime * spinSpeed, 0);
-      this.weaponMainMesh.position.set(-0.04, 0.14, 0.06);
+      const cs = gripSeat.seat;
+      // Flat disc (geometry pre-rotated in buildWeaponMesh3D) with a slight
+      // tip: the Y-spin now reads as a disc spinning, not a vertical tumble.
+      this.weaponMainMesh.rotation.set(cs.rot[0], animTime * spinSpeed, cs.rot[2]);
+      this.weaponMainMesh.position.set(cs.pos[0], cs.pos[1], cs.pos[2]);
       if (this.chakramFinger) {
         const bob = Math.sin(animTime * (isWindup ? 7 : 4)) * (isWindup ? 0.1 : 0.05);
-        this.chakramFinger.position.y = 0.28 + bob;
+        this.chakramFinger.position.set(0, -0.22 + bob, 0);
       }
       const wind = isWindup ? Math.min(1, attackProgress / 0.4) : 0;
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * (1 + wind * 0.4));
-    } else if (wpn === 'cyber_railgun') {
-      // Seat pistol grip inside palm & aim barrel downrange with scope upright
-      this.weaponMainMesh.rotation.set(0, -Math.PI * 0.5, -Math.PI * 0.5);
-      this.weaponMainMesh.position.set(0, -0.06, -0.14);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
-    } else if (wpn === 'gandiva_bow') {
-      this.weaponMainMesh.rotation.set(-Math.PI * 0.5, 0, 0);
-      this.weaponMainMesh.position.set(0, 0.24, 0.02);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
-    } else if (wpn === 'bagh_nakh') {
-      // Crossbar seated inside palm; curved claws extend forward over knuckles
-      this.weaponMainMesh.rotation.set(Math.PI * 0.48, Math.PI * 0.5, 0);
-      this.weaponMainMesh.position.set(0, 0.02, 0.04);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
-      if (this.weaponOffMesh) {
-        this.weaponOffMesh.rotation.set(Math.PI * 0.48, Math.PI * 0.5, 0);
-        this.weaponOffMesh.position.set(0, 0.02, 0.04);
-        this.weaponOffMesh.scale.setScalar(this.weaponScale * 0.92);
-      }
-    } else if (wpn === 'twin_daggers') {
-      this.weaponMainMesh.rotation.set(Math.PI * 0.34, 0, 0);
-      this.weaponMainMesh.position.set(0, 0.12, 0);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
-      if (this.weaponOffMesh) {
-        this.weaponOffMesh.rotation.set(Math.PI * 0.28, 0, 0);
-        this.weaponOffMesh.position.set(0, 0.12, 0);
-        this.weaponOffMesh.scale.setScalar(this.weaponScale * 0.92);
-      }
-    } else if (wpn === 'colossal_greatsword') {
-      this.weaponMainMesh.rotation.set(Math.PI * 0.16, 0, 0);
-      this.weaponMainMesh.position.set(0, 0.15, 0);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.9);
-    } else if (wpn === 'colossal_gada' || wpn === 'rocket_hammer') {
-      this.weaponMainMesh.rotation.set(Math.PI * 0.16, 0, 0);
-      this.weaponMainMesh.position.set(0, 0.22, 0);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.9);
-    } else if (wpn === 'vajra_trishul') {
-      this.weaponMainMesh.rotation.set(Math.PI * 0.32, 0, 0);
-      this.weaponMainMesh.position.set(0, 0.58, 0);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
-    } else if (wpn === 'tower_shield') {
-      this.weaponMainMesh.rotation.set(Math.PI * 0.44, Math.PI * 0.5, 0);
-      this.weaponMainMesh.position.set(0, 0.08, 0.08);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+      this.weaponMainMesh.scale.setScalar(this.weaponScale * (1 + wind * 0.4) * (cs.scale ?? 1));
     } else {
-      this.weaponMainMesh.rotation.set(Math.PI * 0.34, 0, 0);
-      this.weaponMainMesh.position.set(0, 0.1, 0);
-      this.weaponMainMesh.scale.setScalar(this.weaponScale * 0.92);
+      seatMesh(this.weaponMainMesh, gripSeat.seat, this.weaponMountMain);
+    }
+    if (this.weaponOffMesh && gripSeat.offhandSeat) {
+      seatMesh(this.weaponOffMesh, gripSeat.offhandSeat, this.weaponMountL);
     }
 
     this.updateSharedPostPoseFx(pose, 0.12, pHips.y + gltfRoot.position.y);
+  }
+
+  /**
+   * Analytic per-weapon arm, wrist & finger override for the glTF path
+   * (docs/WEAPON_GRIPS.md §2.4). Runs after mixer evaluation + world-matrix
+   * refresh and BEFORE any bone-position reads; refreshes world matrices when
+   * applied so mounts / armor / weapon seat see the overridden skeleton.
+   */
+  private applyGltfWeaponOverride(
+    pose: FighterPose3D,
+    getBone: (name: string) => THREE.Bone | undefined
+  ): void {
+    const spec: WeaponGripSpec = WEAPON_GRIPS[this.build.weapon];
+    const tNow = pose.animTime ?? 0;
+    let dt = this.lastOverrideTime >= 0 ? tNow - this.lastOverrideTime : 0.016;
+    if (dt < 0) dt = 0.016;
+    dt = Math.min(0.1, Math.max(0.001, dt));
+    this.lastOverrideTime = tNow;
+
+    const resolved = resolveWeaponPose(
+      this.build.weapon,
+      pose.anim ?? 'idle',
+      pose.attackPhase ?? 'none',
+      pose.attackProgress ?? 0,
+      pose.animTime ?? 0
+    );
+    this.lastResolved = resolved;
+
+    // Smooth the clip↔override blend so state changes (kick, hit, …) don't pop.
+    this.armOverrideW += (resolved.weight - this.armOverrideW) * (1 - Math.exp(-dt * 14));
+    const w = this.armOverrideW;
+
+    // Per-weapon torso yaw/lean (degrees): yaw on hips, lean split abdomen/chest.
+    // Applied before the chest frame is read so the arm FK inherits the turn.
+    // Clips don't animate Hips rotation, so undo our previous write when the
+    // mixer didn't overwrite the bone — otherwise the yaw accumulates per frame.
+    const tYaw = resolved.torso.yaw ?? 0;
+    const tLean = resolved.torso.lean ?? 0;
+    const yawQ =
+      tYaw !== 0
+        ? new THREE.Quaternion().setFromEuler(new THREE.Euler(0, THREE.MathUtils.degToRad(tYaw), 0, 'YXZ'))
+        : null;
+    const leanQ =
+      tLean !== 0
+        ? new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(tLean) * 0.5, 0, 0, 'YXZ'))
+        : null;
+    let torsoDirty = false;
+    const setTorso = (name: string, delta: THREE.Quaternion | null) => {
+      const bone = getBone(name);
+      const applied = this.torsoApplied.get(name);
+      if (!bone) {
+        if (applied) {
+          this.torsoApplied.delete(name);
+          this.torsoBase.delete(name);
+        }
+        return;
+      }
+      if (applied) {
+        if (bone.quaternion.angleTo(applied) < 1e-3) {
+          const base = this.torsoBase.get(name);
+          if (base) {
+            bone.quaternion.copy(base);
+            torsoDirty = true;
+          }
+        }
+        this.torsoApplied.delete(name);
+        this.torsoBase.delete(name);
+      }
+      if (delta) {
+        this.torsoBase.set(name, bone.quaternion.clone());
+        bone.quaternion.premultiply(delta);
+        this.torsoApplied.set(name, bone.quaternion.clone());
+        torsoDirty = true;
+      }
+    };
+    setTorso('Hips', yawQ);
+    setTorso('Abdomen', leanQ);
+    setTorso('Chest', leanQ);
+    if (torsoDirty) this.group.updateMatrixWorld(true);
+
+    if (w < 0.002) return;
+
+    // Fall back to the carry pose while the clip owns the arms (kick/hit/…).
+    const arm: ArmPose = resolved.pose ?? spec.poses.idle;
+    const sides = splitArmPose(arm);
+    const chest = getBone('Chest');
+    if (!chest) return;
+
+    const chestWorldQ = chest.getWorldQuaternion(new THREE.Quaternion());
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(chestWorldQ);
+
+    const secondary: 'R' | 'L' | null =
+      spec.mount === 'right' ? 'L' : spec.mount === 'left' ? 'R' : null;
+    const grip2 = spec.grip2;
+    const useGrip2 =
+      !!grip2 && secondary !== null && (grip2.when === 'always' || resolved.phase !== 'idle');
+
+    const eul = new THREE.Euler();
+    const qEul = new THREE.Quaternion();
+    const qA = new THREE.Quaternion();
+    const qB = new THREE.Quaternion();
+    const qTmp = new THREE.Quaternion();
+    const qEuU = new THREE.Quaternion();
+    const qEuL = new THREE.Quaternion();
+    const qEuW = new THREE.Quaternion();
+    const qIkU = new THREE.Quaternion();
+    const qIkL = new THREE.Quaternion();
+    const qIkW = new THREE.Quaternion();
+    const ikOut = { upperDir: new THREE.Vector3(), foreDir: new THREE.Vector3() };
+    const vU = new THREE.Vector3();
+    const vL = new THREE.Vector3();
+    const vW = new THREE.Vector3();
+    const vG = new THREE.Vector3();
+    const vO = new THREE.Vector3();
+    const vD = new THREE.Vector3();
+    const vE = new THREE.Vector3();
+    const vUp = new THREE.Vector3();
+    const vCarry = new THREE.Vector3();
+    const carry = resolved.carry;
+    const ikBlend = resolved.ikBlend;
+    const reach = resolved.reach;
+
+    for (const side of ['R', 'L'] as const) {
+      const upper = getBone(`UpperArm.${side}`);
+      const lower = getBone(`LowerArm.${side}`);
+      const wrist = getBone(`Wrist.${side}`);
+      if (!upper || !lower || !wrist) continue;
+
+      const sp = sides[side];
+
+      // Desired world orientations from the chest FK (rest-exact at shX/elX = 0).
+      const targetU = new THREE.Quaternion()
+        .copy(chestWorldQ)
+        .multiply(qEul.setFromEuler(eul.set(sp.shX, 0, sp.shZ, 'XYZ')))
+        .multiply(this.armKU[side]);
+      const targetL = new THREE.Quaternion()
+        .copy(targetU)
+        .multiply(qEul.setFromEuler(eul.set(sp.elX, 0, 0, 'XYZ')))
+        .multiply(this.armKL[side]);
+      const targetW = new THREE.Quaternion().copy(targetL).multiply(this.armKW[side]);
+      qEuU.copy(targetU);
+      qEuL.copy(targetL);
+      qEuW.copy(targetW);
+
+      const pU = upper.getWorldPosition(vU);
+      const pL = lower.getWorldPosition(vL);
+      const pW = wrist.getWorldPosition(vW);
+      const upperLen = pU.distanceTo(pL);
+      const foreLen = pL.distanceTo(pW);
+      const outward = vO.set(side === 'R' ? -1 : 1, 0, 0).applyQuaternion(chestWorldQ);
+
+      // IK target: carry wrist (f,u from the shoulder), the grip2 point
+      // (pommel / foregrip / bow string), or a blend between them via `reach`.
+      const isSec = !!grip2 && useGrip2 && side === secondary;
+      let handBlend = 0;
+      let ikTarget: THREE.Vector3 | null = null;
+      const hand = side === 'R' ? carry?.r : carry?.l;
+      const up = vUp.set(0, 1, 0).applyQuaternion(chestWorldQ);
+      const armLen = upperLen + foreLen;
+
+      if (isSec && grip2) {
+        handBlend = 1;
+        const gPos = vG.set(grip2.local[0], grip2.local[1], grip2.local[2]);
+        if (grip2.drawOffset && resolved.draw > 0) {
+          gPos.x += grip2.drawOffset[0] * resolved.draw;
+          gPos.y += grip2.drawOffset[1] * resolved.draw;
+          gPos.z += grip2.drawOffset[2] * resolved.draw;
+        }
+        // Weapon matrix is one frame old (seat applies at the end of this pass) — fine.
+        gPos.applyMatrix4(this.weaponMainMesh.matrixWorld);
+        if (carry && hand && reach < 1) {
+          ikTarget = vCarry
+            .copy(pU)
+            .addScaledVector(fwd, hand.f * armLen)
+            .addScaledVector(up, hand.u * armLen)
+            .lerp(gPos, reach);
+        } else {
+          ikTarget = gPos;
+        }
+      } else if (carry && hand) {
+        handBlend = ikBlend;
+        ikTarget = vCarry
+          .copy(pU)
+          .addScaledVector(fwd, hand.f * armLen)
+          .addScaledVector(up, hand.u * armLen);
+      }
+
+      if (ikTarget && handBlend > 0) {
+        const ik = solveArmIK(pU, ikTarget, upperLen, foreLen, fwd, outward, ikOut);
+        if (ik) {
+          // Minimal-arc aim: rotate the FK frame so its bone axis (+Y) lines up
+          // with the IK direction, preserving twist.
+          vD.set(0, 1, 0).applyQuaternion(qEuU);
+          qA.setFromUnitVectors(vD, ik.upperDir);
+          qIkU.copy(qA).multiply(qEuU);
+          qTmp
+            .copy(qIkU)
+            .multiply(qEul.setFromEuler(eul.set(sp.elX, 0, 0, 'XYZ')))
+            .multiply(this.armKL[side]);
+          vE.set(0, 1, 0).applyQuaternion(qTmp);
+          qB.setFromUnitVectors(vE, ik.foreDir);
+          qIkL.copy(qB).multiply(qTmp);
+          qIkW.copy(qIkL).multiply(this.armKW[side]);
+          targetU.copy(qEuU).slerp(qIkU, handBlend);
+          targetL.copy(qEuL).slerp(qIkL, handBlend);
+          targetW.copy(qEuW).slerp(qIkW, handBlend);
+        }
+      }
+
+      // Blend world targets against the clip's evaluated pose, then write locals.
+      const clipU = upper.getWorldQuaternion(new THREE.Quaternion());
+      const clipL = lower.getWorldQuaternion(new THREE.Quaternion());
+      const clipW = wrist.getWorldQuaternion(new THREE.Quaternion());
+      const blendU = clipU.slerp(targetU, w);
+      const blendL = clipL.slerp(targetL, w);
+      const blendW = clipW.slerp(targetW, w);
+
+      if (upper.parent) {
+        upper.quaternion.copy(upper.parent.getWorldQuaternion(qA).invert().multiply(blendU));
+      }
+      upper.updateMatrixWorld(false); // refresh subtree so children get fresh parents
+
+      if (lower.parent) {
+        lower.quaternion.copy(lower.parent.getWorldQuaternion(qA).invert().multiply(blendL));
+      }
+      lower.updateMatrixWorld(false);
+
+      if (wrist.parent) {
+        wrist.quaternion.copy(wrist.parent.getWorldQuaternion(qA).invert().multiply(blendW));
+      }
+      wrist.updateMatrixWorld(false);
+    }
+
+    // Finger curls (per-grip), blended in each phalanx's local frame.
+    const FINGER_BY_BONE: Record<string, FingerName> = {
+      Index: 'index',
+      Middle: 'middle',
+      Ring: 'ring',
+      Pinky: 'pinky',
+      Thumb: 'thumb',
+    };
+    const PHALANX_SHARE: Record<FingerName, number[]> = {
+      index: [0.4, 0.3, 0.2, 0.1],
+      middle: [0.4, 0.3, 0.2, 0.1],
+      ring: [0.4, 0.3, 0.2, 0.1],
+      pinky: [0.4, 0.3, 0.2, 0.1],
+      thumb: [0.55, 0.3, 0.15],
+    };
+    for (const b of this.gltfBones.values()) {
+      const m = /^([A-Za-z]+)([1-4])\.([RL])$/.exec(b.name);
+      if (!m) continue;
+      const finger = FINGER_BY_BONE[m[1]];
+      if (!finger) continue;
+      const side = m[3] as 'R' | 'L';
+      const grip: GripId | undefined = side === 'R' ? spec.grips.right : spec.grips.left;
+      if (!grip) continue;
+      const shares = PHALANX_SHARE[finger];
+      const share = shares[Math.min(parseInt(m[2], 10) - 1, shares.length - 1)];
+      let curlQ: THREE.Quaternion;
+      const axis = this.fingerCurlAxis.get(b.name);
+      if (axis) {
+        // Rest-pose-computed axis (Step 2): rotate by the grip's curl amount.
+        curlQ = new THREE.Quaternion().setFromAxisAngle(axis, gripCurlAmount(grip, finger) * share);
+      } else {
+        // Legacy Euler fallback when the axis wasn't captured.
+        const [ex, ey, ez] = fingerCurlEuler(grip, finger, side);
+        curlQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(ex * share, ey, ez * share, 'XYZ'));
+      }
+      const rest = this.fingerRestQ.get(b.name);
+      const targetLocal = rest ? rest.clone().multiply(curlQ) : curlQ;
+      b.quaternion.slerp(targetLocal, w);
+    }
+
+    // One refresh so every bone-position read below sees the override.
+    this.group.updateMatrixWorld(true);
   }
 
   private updateSharedPostPoseFx(pose: FighterPose3D, torsoX: number, pelvisY: number): void {
@@ -3924,40 +4319,18 @@ export class FighterModel3D {
       this.awakenGroup.children[1].rotation.z = -animTime * 3.1;
     }
 
-    // Anime energy aura: rising flame wisps, pulsing ground chakra ring, rim glow & afterimages
+    // Per-style energy aura: distinct shape + motion, intensity from anim state
     const isAwake = awakening;
     const isDashing = anim === 'dash';
 
-    // Ground chakra ring — rotates + pulses outward (yaw spin keeps it flat on the deck)
-    if (this.groundRing) {
-      const ringSpeed = isAwake ? 3.5 : 1.6;
-      this.groundRing.rotation.y = animTime * ringSpeed;
-      const ringPulse = 1 + Math.sin(animTime * 3.0) * (isAwake ? 0.45 : 0.18);
-      this.ringOuter.scale.set(ringPulse, ringPulse, 1);
-      this.ringInner.scale.set(ringPulse * 0.9, ringPulse * 0.9, 1);
-      const ringOpacity = isAwake ? 0.75 : 0.5;
-      (this.ringOuter.material as THREE.MeshBasicMaterial).opacity = ringOpacity;
-      (this.ringInner.material as THREE.MeshBasicMaterial).opacity = ringOpacity * 0.6;
-    }
-
-    // Rising flame wisps — float upward, flicker, fade & respawn at feet
-    for (const w of this.energyWisps) {
-      const rise = (animTime * w.speed + w.phase) % 1.15;
-      w.mesh.position.y = w.baseY + rise * 1.15;
-      w.mesh.position.x += Math.sin(animTime * 2.0 + w.phase) * 0.006;
-      w.mesh.position.z += Math.cos(animTime * 1.7 + w.phase) * 0.006;
-      const flicker = 0.55 + Math.sin(animTime * 9.0 + w.phase) * 0.35;
-      (w.mesh.material as THREE.MeshBasicMaterial).opacity = 0.7 * flicker * (isAwake ? 1.3 : 1);
-      if (rise > 1.1) {
-        w.mesh.position.y = w.baseY;
-        w.phase = Math.random() * Math.PI * 2;
-      }
-    }
-
-    // Body rim glow — stronger when awakening / dashing
-    for (const mat of this.rimGlowMats) {
-      mat.opacity = isAwake ? 0.75 : isDashing ? 0.55 : 0.45;
-    }
+    this.auraFx?.update({
+      t: animTime,
+      awake: isAwake,
+      anim,
+      attackProgress,
+      hitFlash,
+      vx: vxEst,
+    });
 
     // Afterimage silhouettes during dash only (attacks animate cleanly without ghost indicators)
     if (this.afterimageGroup) {
@@ -4008,6 +4381,8 @@ export class FighterModel3D {
   public dispose(): void {
     this.disposed = true;
     this.gltfMixer?.stopAllAction();
+    this.auraFx?.dispose();
+    this.auraFx = null;
   }
 
   /**

@@ -68,7 +68,7 @@ export function stepFighterPhysics(
   const isHovering =
     f.build.role === 'mecha_gunner' && !f.grounded && jumpHeld && f.vy > 40 && f.hitStunTimer <= 0;
 
-  if (f.dashTimer > 0 || f.meteorSlamming) {
+  if (f.dashTimer > 0 || (f.meteorSlamming && f.hitStunTimer <= 0)) {
     // Dash preserves burst velocity; meteor slam accelerates fast downward
     if (f.meteorSlamming) {
       f.vy = Math.max(f.vy, 980);

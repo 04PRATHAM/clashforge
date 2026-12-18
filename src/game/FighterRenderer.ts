@@ -1,5 +1,6 @@
 import { ELEMENTS } from '../data/elements';
 import { ROLES } from '../data/roles';
+import { AURA_COLOR, drawAura2D } from '../game3d/AuraEffects';
 import { blendToReference, REFERENCE_ARMOR } from '../game3d/ReferenceArmor';
 import { AttackVariant, FighterAnimState, FighterBuild, WeaponId } from '../types/game';
 
@@ -37,7 +38,13 @@ function hexToRgb(hex: string): [number, number, number] {
           .map((c) => c + c)
           .join('')
       : clean.padEnd(6, '0');
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    return [0, 240, 255];
+  }
   const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) {
+    return [0, 240, 255];
+  }
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
@@ -944,6 +951,14 @@ export function renderFighter(ctx: CanvasRenderingContext2D, rc: FighterRenderCo
     ctx.beginPath();
     ctx.ellipse(0, 0, waistW * 2.2, 10, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Per-style 2D aura with element glow (mirrors the 3D AuraEffects look)
+    drawAura2D(ctx, build.aura, AURA_COLOR[build.aura], elem.color, {
+      t: animTime,
+      x: 0,
+      y: 0,
+      awake: awakening,
+    });
   }
 
   ctx.translate(0, floatY);

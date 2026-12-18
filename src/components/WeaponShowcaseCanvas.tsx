@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { ELEMENTS } from '../data/elements';
 import { drawDetailedWeapon } from '../game/FighterRenderer';
 import { buildWeaponMesh3D } from '../game3d/FighterModel3D';
+import { WEAPON_GRIPS } from '../game3d/WeaponGrips';
 import { ElementId, WeaponId } from '../types/game';
 
 interface Props {
@@ -58,7 +59,18 @@ export const WeaponShowcaseCanvas: React.FC<Props> = ({
 
         const pivot = new THREE.Group();
         const mesh = buildWeaponMesh3D(weapon, elem.color, glowColor);
-        mesh.rotation.z = -0.48;
+        if (weapon === 'sudarshana_chakram') {
+          // The chakram disc is built flat (normal +Y) — tip it toward the camera
+          mesh.rotation.set(-Math.PI * 0.34, 0, -0.3);
+        } else if (weapon === 'gandiva_bow' || weapon === 'tower_shield') {
+          // These seats orient for the arm-mount frame (edge-on to camera) —
+          // show their broad face instead.
+          mesh.rotation.set(0, 0, weapon === 'gandiva_bow' ? -0.18 : -0.1);
+        } else {
+          // Base orientation from the in-hand seat (blade-up / grip-down reading)
+          const s = WEAPON_GRIPS[weapon].seat;
+          mesh.rotation.set(s.rot[0], s.rot[1], s.rot[2]);
+        }
         pivot.add(mesh);
 
         // Auto-center & auto-fit camera using exact 3D bounding box so NO weapon ever clips!

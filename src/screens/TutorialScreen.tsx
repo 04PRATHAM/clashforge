@@ -147,6 +147,7 @@ export const TutorialScreen: React.FC<Props> = ({
           p1Build: activeFighter,
           p2Build: dummyBuild,
           inkOutline: !!settings.inkOutline,
+          auraQuality: settings.auraQuality ?? 'high',
         },
         { w: initW, h: initH }
       );
@@ -203,7 +204,7 @@ export const TutorialScreen: React.FC<Props> = ({
       renderer3d?.dispose();
       engineRef.current = null;
     };
-  }, [activeFighter, arenaId, settings.screenShake]);
+  }, [activeFighter, arenaId, settings.screenShake, settings.inkOutline, settings.auraQuality]);
 
   const completedCount = DRILL_STEPS.filter((s) => completed[s.id]).length;
   const allDone = completedCount === DRILL_STEPS.length;

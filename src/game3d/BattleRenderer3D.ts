@@ -36,7 +36,7 @@ export class BattleRenderer3D {
   private camCurY = 3.2;
   private camCurZ = 15.5;
 
-  constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build']; inkOutline?: boolean }, viewport: { w: number; h: number } = { w: 1200, h: 675 }) {
+  constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build']; inkOutline?: boolean; auraQuality?: 'low' | 'high' }, viewport: { w: number; h: number } = { w: 1200, h: 675 }) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(viewport.w, viewport.h, false);
@@ -64,8 +64,8 @@ export class BattleRenderer3D {
     this.rendererSize = { w: viewport.w, h: viewport.h };
 
     this.arena3d = new ArenaScene3D(this.scene, snap.arena);
-    this.p1Model = new FighterModel3D(snap.p1Build, { inkOutline: snap.inkOutline });
-    this.p2Model = new FighterModel3D(snap.p2Build, { inkOutline: snap.inkOutline });
+    this.p1Model = new FighterModel3D(snap.p1Build, { inkOutline: snap.inkOutline, auraQuality: snap.auraQuality });
+    this.p2Model = new FighterModel3D(snap.p2Build, { inkOutline: snap.inkOutline, auraQuality: snap.auraQuality });
     this.scene.add(this.p1Model.group, this.p2Model.group);
 
     // Tight Selective Post-Processing Bloom (high threshold 1.25 so only crisp cores glow)
@@ -235,6 +235,14 @@ export class BattleRenderer3D {
             ),
             new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.035, 6, 8), mat)
           );
+          // Radial spoke marks so the in-plane spin reads as a spinning disc
+          for (let s = 0; s < 3; s++) {
+            const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.03), mat);
+            const ang = (s * Math.PI * 2) / 3;
+            spoke.position.set(Math.cos(ang) * 0.16, Math.sin(ang) * 0.16, 0);
+            spoke.rotation.z = ang;
+            grp.add(spoke);
+          }
           mesh = grp;
         } else if (p.kind === 'brahmastra') {
           const grp = new THREE.Group();

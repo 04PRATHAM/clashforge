@@ -49,7 +49,10 @@ export class ArenaScene3D {
     this.group.add(key);
 
     // Soft cool rim separates silhouette from background (not neon)
-    const rimLight = new THREE.DirectionalLight(isCyber ? 0xb8c8ff : 0xd8c8ff, 0.5);
+    const rimLight = new THREE.DirectionalLight(
+      isCyber ? 0xb8c8ff : isSpire ? 0xc8b6ff : 0xd8c8ff,
+      0.5
+    );
     rimLight.position.set(-8, 7, -8);
     this.group.add(rimLight);
 
@@ -70,8 +73,8 @@ export class ArenaScene3D {
 
     // Horizon floor edge strip — subtle, no neon bleed
     const edgeMat = new THREE.MeshStandardMaterial({
-      color: isCyber ? 0x2a3340 : 0x3a2c22,
-      emissive: isCyber ? 0x141a22 : 0x241a12,
+      color: isCyber ? 0x2a3340 : isSpire ? 0x2e2248 : 0x3a2c22,
+      emissive: isCyber ? 0x141a22 : isSpire ? 0x1d1333 : 0x241a12,
       emissiveIntensity: 0.22,
       metalness: 0.5,
       roughness: 0.45,
@@ -85,7 +88,12 @@ export class ArenaScene3D {
     this.group.add(backEdge);
 
     // Floor grid seam inlay — subtle, not neon
-    const grid = new THREE.GridHelper(deckW, 24, isCyber ? 0x2a3340 : 0x3a2c22, isCyber ? 0x141a22 : 0x241a12);
+    const grid = new THREE.GridHelper(
+      deckW,
+      24,
+      isCyber ? 0x2a3340 : isSpire ? 0x2e2248 : 0x3a2c22,
+      isCyber ? 0x141a22 : isSpire ? 0x1d1333 : 0x241a12
+    );
     grid.position.y = 0.01;
     this.group.add(grid);
 
@@ -118,9 +126,9 @@ export class ArenaScene3D {
       const topDeck = new THREE.Mesh(
         topGeo,
         new THREE.MeshPhysicalMaterial({
-          color: isCyber ? 0x11223f : 0x2a142d,
-          metalness: isCyber ? 0.78 : 0.42,
-          roughness: isCyber ? 0.26 : 0.5,
+          color: isCyber ? 0x11223f : isSpire ? 0x1f143b : 0x2a142d,
+          metalness: isCyber ? 0.78 : isSpire ? 0.56 : 0.42,
+          roughness: isCyber ? 0.26 : isSpire ? 0.36 : 0.5,
           clearcoat: 0.45,
           clearcoatRoughness: 0.22,
           roughnessMap: brushedTex,

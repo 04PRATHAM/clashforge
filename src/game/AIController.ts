@@ -288,6 +288,7 @@ export class AIController {
       !snap.attackPressed
     ) {
       snap.attackPressed = true;
+      this.attackPauseTimer = t.attackPause ?? 0;
     }
 
     return snap;

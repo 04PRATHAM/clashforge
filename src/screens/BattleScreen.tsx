@@ -129,6 +129,7 @@ export const BattleScreen: React.FC<Props> = ({
         p1Build,
         p2Build,
         inkOutline: !!settings.inkOutline,
+        auraQuality: settings.auraQuality ?? 'high',
       }, viewport);
     } catch {
       renderer3d = null;
@@ -178,7 +179,19 @@ export const BattleScreen: React.FC<Props> = ({
       renderer3d?.dispose();
       engineRef.current = null;
     };
-  }, [mode, arenaId, difficulty, p1Build, p2Build, dailyDate, campaignRules, settings.screenShake, onMatchEnd]);
+  }, [
+    mode,
+    arenaId,
+    difficulty,
+    p1Build,
+    p2Build,
+    dailyDate,
+    campaignRules,
+    settings.screenShake,
+    settings.inkOutline,
+    settings.auraQuality,
+    onMatchEnd,
+  ]);
 
   // Campaign pre-fight hint: visible for the opening seconds only
   const [hintVisible, setHintVisible] = useState(false);
@@ -901,7 +914,7 @@ export const BattleScreen: React.FC<Props> = ({
               const keys = ['L', '→+L', '↓+L'];
               return (
                 <div
-                  key={abId}
+                  key={`${abId}_${idx}`}
                   className="cf-panel"
                   style={{
                     padding: '6px 10px',
