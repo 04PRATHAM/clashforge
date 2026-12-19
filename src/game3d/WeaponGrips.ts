@@ -138,16 +138,17 @@ export const WEAPON_GRIPS: Record<WeaponId, WeaponGripSpec> = {
   // ------------------------------------------------------------------ 3. greatsword
   colossal_greatsword: {
     mount: 'right',
-    seat: { pos: [0, 0.15, 0], rot: [Math.PI * 0.16, 0, 0], scale: 0.9 },
-    grip2: { local: [0, 0.24, 0], when: 'always' },
+    seat: { pos: [0, 0.14, 0], rot: [Math.PI * 0.16, 0, 0], scale: 0.9 },
+    grip2: { local: [0, 0.04, 0], when: 'always' },
     grips: { right: 'fist', left: 'fist' },
     poses: {
-      idle: { shX: -0.62, shZ: SHZ_R, elX: -1.25, shLX: -1.28, shLZ: SHZ_L, elLX: -1.56 },
-      run: { shX: -0.9, shZ: SHZ_R, elX: -1.1, shLX: -1.25, shLZ: SHZ_L, elLX: -1.5 },
-      windup: { shX: -3.15, shZ: SHZ_R, elX: -0.6, shLX: -1.28, shLZ: SHZ_L, elLX: -1.56 },
-      active: { shX: 0.3, shZ: SHZ_R, elX: -0.2, shLX: -1.28, shLZ: SHZ_L, elLX: -1.56 },
+      idle: { shX: -0.68, shZ: SHZ_R, elX: -1.18, shLX: -1.12, shLZ: SHZ_L, elLX: -1.42 },
+      run: { shX: -0.88, shZ: SHZ_R, elX: -1.08, shLX: -1.1, shLZ: SHZ_L, elLX: -1.38 },
+      windup: { shX: -2.25, shZ: SHZ_R, elX: -0.75, shLX: -1.75, shLZ: SHZ_L, elLX: -0.85 },
+      active: { shX: 0.28, shZ: SHZ_R, elX: -0.25, shLX: -0.7, shLZ: SHZ_L, elLX: -0.85 },
     },
-    carry: { idle: { r: { f: 0.3, u: 0.45 }, l: { f: 0.5, u: 0.2 }, axis: 135 } },
+    carry: { idle: { r: { f: 0.48, u: -0.14 }, l: { f: 0.56, u: -0.02 }, axis: 68 } },
+    torso: { idle: { yaw: 14 }, windup: { yaw: -16 }, active: { yaw: 24, lean: 10 } },
   },
 
   // ------------------------------------------------------------------ 4. bow (left hand)
