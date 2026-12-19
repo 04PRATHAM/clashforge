@@ -93,7 +93,16 @@ export function cloneBaseCharacterInstance(gltf: GLTF): {
   return { root, clips: gltf.animations, bones };
 }
 
-// Kick off preload immediately on browser environments so Armory & Battle hit synchronous cache.
-if (typeof window !== 'undefined') {
-  void preloadBaseCharacterGltf();
+// Defer network/glTF loading until first user interaction (or explicit Battle/Forge mount)
+// so initial page paint and interactive readiness remain instant.
+let interactionHooked = false;
+if (typeof window !== 'undefined' && !interactionHooked) {
+  interactionHooked = true;
+  const kickPreload = () => {
+    window.removeEventListener('pointerdown', kickPreload);
+    window.removeEventListener('keydown', kickPreload);
+    void preloadBaseCharacterGltf();
+  };
+  window.addEventListener('pointerdown', kickPreload, { once: true, passive: true });
+  window.addEventListener('keydown', kickPreload, { once: true, passive: true });
 }

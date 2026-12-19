@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -16,13 +16,33 @@ interface Props {
   rightFighter?: FighterBuild;
 }
 
+// Track first user interaction globally so heavy 3D menu backdrop + PMREM
+// initialization never blocks initial page load, while resuming immediately on re-visits.
+let menuBackdropUnlocked = false;
+
 export const MenuBackdropCanvas: React.FC<Props> = ({
   leftFighter = STARTER_PRESETS[0],
   rightFighter = STARTER_PRESETS[1],
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [interactiveReady, setInteractiveReady] = useState(menuBackdropUnlocked);
 
   useEffect(() => {
+    if (interactiveReady) return;
+    const onInteract = () => {
+      menuBackdropUnlocked = true;
+      setInteractiveReady(true);
+    };
+    window.addEventListener('pointerdown', onInteract, { once: true, passive: true });
+    window.addEventListener('keydown', onInteract, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onInteract);
+      window.removeEventListener('keydown', onInteract);
+    };
+  }, [interactiveReady]);
+
+  useEffect(() => {
+    if (!interactiveReady) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -47,7 +67,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
 
     try {
       renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.setSize(1280, 720, false);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -133,22 +153,31 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
       composer?.dispose();
       renderer?.dispose();
     }
-  }, [leftFighter, rightFighter]);
+  }, [interactiveReady, leftFighter, rightFighter]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={1280}
-      height={720}
+    <div
       style={{
         position: 'fixed',
         inset: 0,
-        width: '100%',
-        height: '100%',
-        objectFit: 'cover',
         zIndex: 0,
         pointerEvents: 'none',
+        background:
+          'radial-gradient(circle at 72% 45%, rgba(0, 240, 255, 0.14), transparent 46%), radial-gradient(circle at 30% 80%, rgba(255, 107, 0, 0.12), transparent 50%), linear-gradient(180deg, #060913 0%, #030408 100%)',
       }}
-    />
+    >
+      <canvas
+        ref={canvasRef}
+        width={1280}
+        height={720}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          opacity: interactiveReady ? 0.94 : 0,
+          transition: 'opacity 0.45s ease',
+        }}
+      />
+    </div>
   );
 };

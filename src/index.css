@@ -366,7 +366,7 @@ kbd {
   max-width: 1220px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(320px, 470px) 1fr;
+  grid-template-columns: minmax(300px, 400px) 1fr;
   align-items: center;
   gap: 28px;
 }
@@ -736,9 +736,13 @@ kbd {
     gap: 6px !important;
   }
   .cf-menu-layout {
-    grid-template-columns: minmax(0, 1.45fr) minmax(120px, 0.55fr);
+    grid-template-columns: minmax(0, 1.35fr) minmax(190px, 0.85fr);
     gap: 12px;
     align-items: center;
+  }
+  .cf-quick-cta {
+    min-width: 200px;
+    padding: 13px 20px;
   }
   .cf-menu-kicker {
     font-size: 0.62rem !important;
@@ -1258,6 +1262,93 @@ kbd {
   flex-direction: column;
   gap: 9px;
   max-width: 380px;
+}
+
+/* Center Hero Quick Fight CTA + Pulsing Tap Prompt */
+.cf-menu-hero-cta-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.cf-quick-cta {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: min(320px, 82vw);
+  padding: 20px 34px;
+  border-radius: 12px;
+  border: 2px solid #ffe8a3;
+  background: linear-gradient(135deg, #ff6b00 0%, #ff9e00 45%, #ffd166 100%);
+  color: #090b12;
+  cursor: pointer;
+  text-transform: uppercase;
+  box-shadow:
+    0 0 32px rgba(255, 138, 0, 0.52),
+    0 0 70px rgba(0, 240, 255, 0.2),
+    inset 0 2px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.cf-quick-cta:hover {
+  transform: translateY(-2px) scale(1.025);
+  box-shadow:
+    0 0 44px rgba(255, 180, 40, 0.72),
+    0 0 84px rgba(0, 240, 255, 0.3),
+    inset 0 2px 0 rgba(255, 255, 255, 0.65);
+}
+
+.cf-quick-cta:active {
+  transform: scale(0.985);
+}
+
+.cf-tap-pulse {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(6, 10, 20, 0.86);
+  border: 1px solid rgba(0, 240, 255, 0.65);
+  color: #00f0ff;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  animation: cfTapPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes cfTapPulse {
+  0%, 100% {
+    opacity: 0.78;
+    transform: scale(0.98);
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+    box-shadow: 0 0 20px rgba(0, 240, 255, 0.62);
+  }
+}
+
+.cf-streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 107, 0, 0.68);
+  background: linear-gradient(135deg, rgba(255, 107, 0, 0.25), rgba(255, 209, 102, 0.14));
+  color: #ffd166;
+  font-weight: 900;
+  font-size: 0.86rem;
+  letter-spacing: 0.08em;
+  box-shadow: 0 0 18px rgba(255, 107, 0, 0.24);
 }
 
 /* Entrance animation — respects prefers-reduced-motion */

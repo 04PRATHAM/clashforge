@@ -38,7 +38,7 @@ export class BattleRenderer3D {
 
   constructor(canvas: HTMLCanvasElement, snap: { arena: EngineRenderSnapshot['arena']; p1Build: EngineRenderSnapshot['p1']['build']; p2Build: EngineRenderSnapshot['p2']['build']; inkOutline?: boolean; auraQuality?: 'low' | 'high' }, viewport: { w: number; h: number } = { w: 1200, h: 675 }) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(viewport.w, viewport.h, false);
     this.renderer.shadowMap.enabled = true;
     this.    renderer.shadowMap.type = THREE.PCFShadowMap;

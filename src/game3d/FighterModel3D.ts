@@ -788,9 +788,7 @@ export class FighterModel3D {
   private gltfActions = new Map<string, THREE.AnimationAction>();
   private gltfActiveAction: THREE.AnimationAction | null = null;
   private gltfScale = 1;
-  private gltfWidthStretch = 1;
-  private gltfDepthStretch = 1;
-  private gltfMuscleThick = 1;
+  private gltfMuscleFactor = 0;
   private roleSilhouetteScale = { torsoW: 1, shoulderW: 1, armT: 1, legT: 1 };
   private gltfInkOutlines: THREE.Object3D[] = [];
   private inkOutlineEnabled = false;
@@ -2354,43 +2352,107 @@ export class FighterModel3D {
       }
     }
 
-    const targetHeight = this.legLen * 2 + this.torsoH;
-    this.gltfScale = targetHeight / 1.85;
-    const isTankOrTitan =
-      this.build.role === 'colossus_tanker' ||
-      this.build.role === 'asura_titan' ||
-      this.build.role === 'heavy_knight';
-    const isAgile =
-      this.build.role === 'kalari_assassin' ||
-      this.build.role === 'dual_swordist' ||
-      this.build.role === 'arcane_weaver';
-    const widthStretch = isTankOrTitan ? 1.38 : isAgile ? 1.14 : 1.24;
-    const depthStretch = isTankOrTitan ? 1.28 : isAgile ? 1.12 : 1.2;
-    this.gltfWidthStretch = widthStretch;
-    this.gltfDepthStretch = depthStretch;
-    this.gltfRoot.scale.set(this.gltfScale * widthStretch, this.gltfScale, this.gltfScale * depthStretch);
+    const role = this.build.role;
+    const muscleFactor =
+      role === 'colossus_tanker'
+        ? 1.2
+        : role === 'asura_titan'
+        ? 1.1
+        : role === 'heavy_knight'
+        ? 0.85
+        : role === 'maharathi_warrior' || role === 'mecha_gunner'
+        ? 0.35
+        : 0;
+    const statureBoost =
+      role === 'colossus_tanker'
+        ? 1.07
+        : role === 'asura_titan'
+        ? 1.05
+        : role === 'heavy_knight'
+        ? 1.04
+        : role === 'kalari_assassin' || role === 'dual_swordist'
+        ? 0.97
+        : 1.0;
 
-    // Thicken torso, shoulder, bicep, forearm, thigh, and calf bones for dark-fantasy heroic bulk
-    const muscleThick = isTankOrTitan ? 1.32 : isAgile ? 1.12 : 1.22;
-    this.gltfMuscleThick = muscleThick;
-    for (const bName of [
-      'Torso',
-      'Chest',
-      'UpperArm.R',
-      'UpperArm.L',
-      'LowerArm.R',
-      'LowerArm.L',
-      'UpperLeg.R',
-      'UpperLeg.L',
-      'LowerLeg.R',
-      'LowerLeg.L',
-    ]) {
-      const b = this.gltfBones.get(bName) ?? this.gltfBones.get(bName.replace(/\./g, ''));
-      if (b) {
-        const sVal = bName === 'Chest' || bName === 'Torso' ? muscleThick * 1.06 : muscleThick;
-        b.scale.set(sVal, 1, sVal);
-      }
+    this.gltfMuscleFactor = muscleFactor;
+    if (muscleFactor > 0) {
+      // Inflate muscle-bearing torso, shoulder, bicep, forearm, thigh, and calf
+      // vertices along smoothed normals using skin weights — hands, fingers, head,
+      // and boots remain 0.0 so proportions stay crisp and bones never shear.
+      const BONE_BULK: Record<string, number> = {
+        Chest: 0.036,
+        'Shoulder.L': 0.034,
+        'Shoulder.R': 0.034,
+        Torso: 0.03,
+        Abdomen: 0.022,
+        Hips: 0.022,
+        Body: 0.02,
+        'UpperArm.L': 0.024,
+        'UpperArm.R': 0.024,
+        'LowerArm.L': 0.015,
+        'LowerArm.R': 0.015,
+        'UpperLeg.L': 0.028,
+        'UpperLeg.R': 0.028,
+        'LowerLeg.L': 0.018,
+        'LowerLeg.R': 0.018,
+      };
+      this.gltfRoot.traverse((obj) => {
+        if (!(obj instanceof THREE.SkinnedMesh) || !obj.geometry || !obj.skeleton) return;
+        const geo = obj.geometry.clone();
+        const pos = geo.attributes.position;
+        const norm = geo.attributes.normal;
+        const skinIdx = geo.attributes.skinIndex;
+        const skinWgt = geo.attributes.skinWeight;
+        if (!pos || !norm || !skinIdx || !skinWgt) return;
+        const bones = obj.skeleton.bones;
+        for (let v = 0; v < pos.count; v++) {
+          let inflate = 0;
+          for (let k = 0; k < 4; k++) {
+            const w =
+              k === 0
+                ? skinWgt.getX(v)
+                : k === 1
+                ? skinWgt.getY(v)
+                : k === 2
+                ? skinWgt.getZ(v)
+                : skinWgt.getW(v);
+            if (w <= 0) continue;
+            const bi = Math.round(
+              k === 0
+                ? skinIdx.getX(v)
+                : k === 1
+                ? skinIdx.getY(v)
+                : k === 2
+                ? skinIdx.getZ(v)
+                : skinIdx.getW(v)
+            );
+            const bName = bones[bi]?.name;
+            if (bName && BONE_BULK[bName]) {
+              inflate += w * BONE_BULK[bName];
+            }
+          }
+          if (inflate > 0) {
+            const d = inflate * muscleFactor;
+            pos.setXYZ(
+              v,
+              pos.getX(v) + norm.getX(v) * d,
+              pos.getY(v) + norm.getY(v) * d,
+              pos.getZ(v) + norm.getZ(v) * d
+            );
+          }
+        }
+        pos.needsUpdate = true;
+        geo.computeBoundingSphere();
+        geo.computeBoundingBox();
+        obj.geometry = geo;
+      });
     }
+
+    const targetHeight = (this.legLen * 2 + this.torsoH) * statureBoost;
+    this.gltfScale = targetHeight / 1.85;
+    // Keep uniform root scaling and unit bone scales so rotated limbs, hands,
+    // and head never shear or elongate during skeletal animation.
+    this.gltfRoot.scale.setScalar(this.gltfScale);
 
     // Hide primitive fallback geometry (and any ink outline clones attached to them!)
     const hiddenSet = new Set<THREE.Object3D>(this.proceduralHiddenParts);
@@ -2416,7 +2478,6 @@ export class FighterModel3D {
     if (this.shoulderCapGroupL) this.shoulderCapGroupL.rotation.y = Math.PI;
 
     // Theme Quaternius base materials with role charcoal / weave + user Style dyes for live customization
-    const role = this.build.role;
     const elem = ELEMENTS[this.build.element];
     const weaveTex = createClothWeaveTexture();
     const brushedTex = createBrushedMetalTexture();
@@ -3780,11 +3841,12 @@ export class FighterModel3D {
     // Sync Head directly with Head bone world matrix so visors/crowns/horns follow nods & turns
     const headBone = this.gltfBones.get('Head');
     if (headBone && this.torsoPivot) {
-      const hOrigin = pHead.clone().addScaledVector(torsoUp, -0.05 * this.gltfScale);
+      const hOrigin = pHead.clone().addScaledVector(torsoUp, -0.02 * this.gltfScale);
       const qHeadWorld = headBone.getWorldQuaternion(new THREE.Quaternion());
       const headUp = new THREE.Vector3(0, 1, 0).applyQuaternion(qHeadWorld).transformDirection(_mGroupInv).normalize();
       const headFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(qHeadWorld).transformDirection(_mGroupInv).normalize();
       placeBasis(this.headPivot, hOrigin, headUp, headFwd);
+      this.headPivot.scale.setScalar(0.74 * this.gltfScale);
     }
 
     // Anchor shoulder pauldrons slightly upright blended between torsoUp and upperArm so they
@@ -3804,7 +3866,7 @@ export class FighterModel3D {
     placeDownLimb(this.hipL, pHipL, pKneeL, torsoFwd);
     placeDownLimb(this.kneeL, pKneeL, pFootL, torsoFwd);
 
-    // Match ALL armor layer dimensions directly to the bulked skeleton multipliers (width, depth, muscleThick)
+    // Match ALL armor layer dimensions cleanly to the un-distorted Quaternius skeleton
     const torsoLen = Math.max(0.25, pAbd.distanceTo(pNeck));
     const upperArmLenR = Math.max(0.12, pUpArmR.distanceTo(pLoArmR));
     const foreArmLenR = Math.max(0.12, pLoArmR.distanceTo(pWristR));
@@ -3813,48 +3875,41 @@ export class FighterModel3D {
     const thighLen = Math.max(0.2, pHipR.distanceTo(pKneeR));
     const shinLen = Math.max(0.2, pKneeR.distanceTo(pFootR));
 
+    const gS = this.gltfScale;
+    const bulkGain = 1 + this.gltfMuscleFactor * 0.22;
     const torsoS = torsoLen / this.torsoH;
-    const torsoBoneBulge = this.gltfMuscleThick * 1.06;
-    // Scale armor layers cleanly OUTSIDE the bulked Quaternius skeleton mesh (not buried inside!)
     const chestW = Math.max(
-      1.08,
-      (0.215 * this.gltfScale * this.gltfWidthStretch * torsoBoneBulge) /
-        (0.31 * this.roleSilhouetteScale.shoulderW)
+      0.56,
+      Math.min(1.06, ((0.2 * gS) / (0.31 * this.roleSilhouetteScale.shoulderW)) * bulkGain)
     );
     const hipW = Math.max(
-      1.1,
-      (0.192 * this.gltfScale * this.gltfWidthStretch * torsoBoneBulge) /
-        (0.24 * this.roleSilhouetteScale.torsoW)
+      0.58,
+      Math.min(1.08, ((0.17 * gS) / (0.24 * this.roleSilhouetteScale.torsoW)) * bulkGain)
     );
-    const chestD = Math.max(
-      1.16,
-      (0.172 * this.gltfScale * this.gltfDepthStretch * torsoBoneBulge) / 0.21
-    );
-    const limbScale =
-      this.gltfScale * Math.max(this.gltfWidthStretch, this.gltfDepthStretch) * this.gltfMuscleThick;
-    const armW = Math.max(1.12, (limbScale * 0.76) / this.roleSilhouetteScale.armT);
-    const legW = Math.max(1.1, (limbScale * 0.74) / this.roleSilhouetteScale.legT);
+    const chestD = Math.max(0.54, Math.min(1.02, ((0.135 * gS) / 0.21) * bulkGain));
+    const armW = Math.max(0.46, Math.min(0.95, ((0.58 * gS) / this.roleSilhouetteScale.armT) * bulkGain));
+    const legW = Math.max(0.48, Math.min(0.96, ((0.58 * gS) / this.roleSilhouetteScale.legT) * bulkGain));
     if (this.pelvisArmorGroup) this.pelvisArmorGroup.scale.set(hipW, torsoS, chestD);
     if (this.torsoArmorGroup) this.torsoArmorGroup.scale.set(chestW, torsoS * 1.04, chestD);
     if (this.shoulderCapGroupR) {
       this.shoulderCapGroupR.scale.set(
-        Math.max(1.04, Math.min(1.42, (upperArmLenR / 0.48) * 1.48 * this.gltfMuscleThick)),
-        Math.max(0.92, Math.min(1.24, (upperArmLenR / 0.48) * 1.38)),
-        Math.max(1.0, Math.min(1.36, (upperArmLenR / 0.48) * 1.44 * this.gltfMuscleThick))
+        Math.max(0.56, Math.min(1.08, (upperArmLenR / 0.48) * 1.65 * bulkGain)),
+        Math.max(0.54, Math.min(1.02, (upperArmLenR / 0.48) * 1.58 * bulkGain)),
+        Math.max(0.56, Math.min(1.06, (upperArmLenR / 0.48) * 1.62 * bulkGain))
       );
     }
     if (this.shoulderCapGroupL) {
       this.shoulderCapGroupL.scale.setScalar(
-        Math.max(0.94, Math.min(1.22, (upperArmLenL / 0.48) * 1.36 * (this.gltfMuscleThick * 0.96)))
+        Math.max(0.5, Math.min(0.96, (upperArmLenL / 0.48) * 1.5 * bulkGain))
       );
     }
-    if (this.elbowArmorGroupR) this.elbowArmorGroupR.scale.set(armW, foreArmLenR / 0.46, armW * 1.04);
-    if (this.elbowArmorGroupL) this.elbowArmorGroupL.scale.set(armW, foreArmLenL / 0.46, armW * 1.04);
-    if (this.hipArmorGroupR) this.hipArmorGroupR.scale.set(legW * 1.04, thighLen / this.legLen, legW * 1.04);
-    if (this.hipArmorGroupL) this.hipArmorGroupL.scale.set(legW * 1.04, thighLen / this.legLen, legW * 1.04);
-    if (this.kneeArmorGroupR) this.kneeArmorGroupR.scale.set(legW * 1.04, (shinLen / this.legLen) * 0.94, legW * 1.04);
-    if (this.kneeArmorGroupL) this.kneeArmorGroupL.scale.set(legW * 1.04, (shinLen / this.legLen) * 0.94, legW * 1.04);
-    this.capeGroup.position.set(0, torsoLen * 0.92, -0.125 * this.gltfScale * this.gltfDepthStretch);
+    if (this.elbowArmorGroupR) this.elbowArmorGroupR.scale.set(armW, foreArmLenR / 0.46, armW * 1.02);
+    if (this.elbowArmorGroupL) this.elbowArmorGroupL.scale.set(armW, foreArmLenL / 0.46, armW * 1.02);
+    if (this.hipArmorGroupR) this.hipArmorGroupR.scale.set(legW, thighLen / this.legLen, legW);
+    if (this.hipArmorGroupL) this.hipArmorGroupL.scale.set(legW, thighLen / this.legLen, legW);
+    if (this.kneeArmorGroupR) this.kneeArmorGroupR.scale.set(legW, (shinLen / this.legLen) * 0.94, legW);
+    if (this.kneeArmorGroupL) this.kneeArmorGroupL.scale.set(legW, (shinLen / this.legLen) * 0.94, legW);
+    this.capeGroup.position.set(0, torsoLen * 0.92, -0.105 * gS);
     this.slashArc.position.set(0.1, torsoLen * 0.65, 0.3);
 
     // Exact in-hand grip placement from the WEAPON_GRIPS seat table
@@ -4076,14 +4131,19 @@ export class FighterModel3D {
 
       const sp = sides[side];
 
-      // Desired world orientations from the chest FK (rest-exact at shX/elX = 0).
+      // Desired world orientations from the chest FK (rest-exact at shX/elX = 0,
+      // both shoulder and elbow rotations evaluated in Chest space).
+      const qSh = qEul.setFromEuler(eul.set(sp.shX, 0, sp.shZ, 'XYZ'));
       const targetU = new THREE.Quaternion()
         .copy(chestWorldQ)
-        .multiply(qEul.setFromEuler(eul.set(sp.shX, 0, sp.shZ, 'XYZ')))
+        .multiply(qSh)
         .multiply(this.armKU[side]);
+      const qEl = qA.setFromEuler(eul.set(sp.elX, 0, 0, 'XYZ'));
       const targetL = new THREE.Quaternion()
-        .copy(targetU)
-        .multiply(qEul.setFromEuler(eul.set(sp.elX, 0, 0, 'XYZ')))
+        .copy(chestWorldQ)
+        .multiply(qSh)
+        .multiply(qEl)
+        .multiply(this.armKU[side])
         .multiply(this.armKL[side]);
       const targetW = new THREE.Quaternion().copy(targetL).multiply(this.armKW[side]);
       qEuU.copy(targetU);
@@ -4143,7 +4203,9 @@ export class FighterModel3D {
           qIkU.copy(qA).multiply(qEuU);
           qTmp
             .copy(qIkU)
+            .multiply(qB.copy(this.armKU[side]).invert())
             .multiply(qEul.setFromEuler(eul.set(sp.elX, 0, 0, 'XYZ')))
+            .multiply(this.armKU[side])
             .multiply(this.armKL[side]);
           vE.set(0, 1, 0).applyQuaternion(qTmp);
           qB.setFromUnitVectors(vE, ik.foreDir);

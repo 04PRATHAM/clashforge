@@ -18,6 +18,7 @@ import {
   MatchSummary,
 } from '../types/game';
 import { cgGameplayStart, cgGameplayStop } from '../utils/crazyGames';
+import { hasSeenFirstMatchHint, markFirstMatchHintSeen } from '../utils/storage';
 
 interface Props {
   mode: 'quick' | 'daily' | 'challenge' | 'campaign';
@@ -201,6 +202,34 @@ export const BattleScreen: React.FC<Props> = ({
     const t = setTimeout(() => setHintVisible(false), 6500);
     return () => clearTimeout(t);
   }, [campaignHint]);
+
+  // First-match floating control hint: visible up to 4s on a player's very first match,
+  // fades out immediately once the player lands their first hit.
+  const [firstMatchHintMounted, setFirstMatchHintMounted] = useState(() => !hasSeenFirstMatchHint());
+  const [firstMatchHintFading, setFirstMatchHintFading] = useState(false);
+
+  useEffect(() => {
+    if (!firstMatchHintMounted) return;
+    const timer = window.setTimeout(() => {
+      markFirstMatchHintSeen();
+      setFirstMatchHintFading(true);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [firstMatchHintMounted]);
+
+  useEffect(() => {
+    if (!firstMatchHintMounted || firstMatchHintFading) return;
+    if (hud.p2LastHit > 0 || hud.p1Combo > 0 || hud.p2Hp < hud.p2MaxHp) {
+      markFirstMatchHintSeen();
+      setFirstMatchHintFading(true);
+    }
+  }, [firstMatchHintMounted, firstMatchHintFading, hud.p2LastHit, hud.p1Combo, hud.p2Hp, hud.p2MaxHp]);
+
+  useEffect(() => {
+    if (!firstMatchHintFading) return;
+    const t = window.setTimeout(() => setFirstMatchHintMounted(false), 450);
+    return () => window.clearTimeout(t);
+  }, [firstMatchHintFading]);
 
   const togglePause = () => {
     setPaused((prev) => {
@@ -542,6 +571,34 @@ export const BattleScreen: React.FC<Props> = ({
             }}
           >
             {hud.p2Combo} HIT COMBO!
+          </div>
+        )}
+
+        {firstMatchHintMounted && (
+          <div
+            style={{
+              position: 'absolute',
+              top: campaignHint && hintVisible ? 148 : 96,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: '9px 18px',
+              background: 'rgba(6, 10, 20, 0.72)',
+              backdropFilter: 'blur(6px)',
+              border: '1px solid rgba(0, 240, 255, 0.5)',
+              borderRadius: 999,
+              color: '#e6faff',
+              fontSize: isCompact ? '0.72rem' : '0.84rem',
+              fontWeight: 800,
+              letterSpacing: '0.06em',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 0 22px rgba(0, 240, 255, 0.24)',
+              pointerEvents: 'none',
+              zIndex: 13,
+              opacity: firstMatchHintFading ? 0 : 1,
+              transition: 'opacity 0.42s ease',
+            }}
+          >
+            Move + Attack [J / ATK] • Special [L]
           </div>
         )}
 

@@ -7,6 +7,7 @@ import {
   Hammer,
   Settings,
   Share2,
+  SlidersHorizontal,
   Swords,
   Users,
   Volume2,
@@ -23,14 +24,18 @@ import { FighterBuild, ScreenId } from '../types/game';
 interface Props {
   activeFighter: FighterBuild;
   soundEnabled: boolean;
+  winStreak?: number;
   onToggleSound: () => void;
+  onInstantQuickFight: () => void;
   onNavigate: (screen: ScreenId) => void;
 }
 
 export const MainMenuScreen: React.FC<Props> = ({
   activeFighter,
   soundEnabled,
+  winStreak = 0,
   onToggleSound,
+  onInstantQuickFight,
   onNavigate,
 }) => {
   const handleSelect = (screen: ScreenId) => {
@@ -40,15 +45,24 @@ export const MainMenuScreen: React.FC<Props> = ({
     onNavigate(screen);
   };
 
+  const handleInstantFight = () => {
+    audioEngine.unlock();
+    audioEngine.playSpecial();
+    onInstantQuickFight();
+  };
+
   const elem = ELEMENTS[activeFighter.element];
   const role = ROLES[activeFighter.role];
   const weapon = WEAPONS[activeFighter.weapon];
 
   return (
-    <div className="cf-main-menu" onPointerDown={() => {
-      audioEngine.unlock();
-      if (soundEnabled) audioEngine.startAmbient();
-    }}>
+    <div
+      className="cf-main-menu"
+      onPointerDown={() => {
+        audioEngine.unlock();
+        if (soundEnabled) audioEngine.startAmbient();
+      }}
+    >
       <MenuBackdropCanvas
         leftFighter={activeFighter}
         rightFighter={
@@ -63,6 +77,11 @@ export const MainMenuScreen: React.FC<Props> = ({
 
       {/* Top-Right Subtle Utility Controls */}
       <div className="cf-menu-utils">
+        {winStreak > 0 && (
+          <div className="cf-streak-pill" style={{ padding: '5px 11px', fontSize: '0.74rem' }}>
+            🔥 STREAK: {winStreak}
+          </div>
+        )}
         <button
           className="cf-btn cf-btn-ghost"
           style={{ padding: '8px 11px' }}
@@ -88,7 +107,7 @@ export const MainMenuScreen: React.FC<Props> = ({
       </div>
 
       <div className="cf-menu-layout">
-        {/* Left: Game Title & Clean Action Blades */}
+        {/* Left: Game Title & Secondary Mode Blades */}
         <div>
           <div className="cf-main-title cf-menu-kicker">
             ASTRA &amp; CYBER
@@ -104,20 +123,6 @@ export const MainMenuScreen: React.FC<Props> = ({
 
           <div className="cf-button-column cf-menu-blades">
             <button
-              className="cf-menu-blade cf-menu-blade-gold"
-              style={{ padding: '15px 20px' }}
-              onClick={() => handleSelect('quick_fight')}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
-                <Swords size={21} color="#ffd166" />
-                <span style={{ fontWeight: 900, fontSize: '1.05rem', letterSpacing: '0.1em' }}>
-                  QUICK FIGHT
-                </span>
-              </div>
-              <ChevronRight size={19} color="#ffd166" />
-            </button>
-
-            <button
               className="cf-menu-blade cf-menu-blade-primary"
               style={{ padding: '14px 20px' }}
               onClick={() => handleSelect('forge')}
@@ -129,6 +134,20 @@ export const MainMenuScreen: React.FC<Props> = ({
                 </span>
               </div>
               <ChevronRight size={18} color="#00f0ff" />
+            </button>
+
+            <button
+              className="cf-menu-blade"
+              style={{ padding: '13px 20px', borderLeft: '3px solid #ffd166' }}
+              onClick={() => handleSelect('quick_fight')}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 13 }}>
+                <SlidersHorizontal size={18} color="#ffd166" />
+                <span style={{ fontWeight: 800, fontSize: '0.92rem', letterSpacing: '0.08em' }}>
+                  MATCH SETUP
+                </span>
+              </div>
+              <ChevronRight size={17} color="#ffd166" />
             </button>
 
             <button
@@ -184,7 +203,8 @@ export const MainMenuScreen: React.FC<Props> = ({
               </div>
               <ChevronRight size={17} />
             </button>
-            {/* Sleek Active Champion Nameplate (stacks cleanly into 2x4 grid in landscape) */}
+
+            {/* Sleek Active Champion Nameplate */}
             <div
               className="cf-menu-active-bar"
               onClick={() => handleSelect('forge')}
@@ -214,7 +234,25 @@ export const MainMenuScreen: React.FC<Props> = ({
           </div>
         </div>
 
-        <div />
+        {/* Center-Right Hero 1-Click Play CTA */}
+        <div className="cf-menu-hero-cta-wrap">
+          <button
+            className="cf-quick-cta"
+            onClick={handleInstantFight}
+            aria-label="Quick Fight — Tap to Fight immediately"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <Swords size={28} strokeWidth={2.4} color="#090b12" />
+              <span style={{ fontWeight: 900, fontSize: 'clamp(1.25rem, 2.6vw, 1.65rem)', letterSpacing: '0.1em' }}>
+                QUICK FIGHT
+              </span>
+            </div>
+            <span className="cf-tap-pulse">TAP TO FIGHT</span>
+          </button>
+          <div style={{ fontSize: '0.74rem', color: '#cbd5e1', fontWeight: 700, letterSpacing: '0.08em', textShadow: '0 2px 10px rgba(0,0,0,0.95)' }}>
+            INSTANT 1-CLICK ARENA DUEL • {activeFighter.name}
+          </div>
+        </div>
       </div>
     </div>
   );

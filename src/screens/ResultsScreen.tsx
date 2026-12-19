@@ -3,6 +3,7 @@ import {
   Check,
   ChevronRight,
   CreditCard,
+  Dices,
   Hammer,
   Home,
   RotateCcw,
@@ -32,8 +33,10 @@ export interface CampaignResultInfo {
 
 interface Props {
   summary: MatchSummary;
+  winStreak: number;
   campaign?: CampaignResultInfo;
   onRematch: () => void;
+  onNextChallenger: () => void;
   onReturnForge: () => void;
   onChallengeFriend: () => void;
   onMainMenu: () => void;
@@ -44,8 +47,10 @@ interface Props {
 
 export const ResultsScreen: React.FC<Props> = ({
   summary,
+  winStreak,
   campaign,
   onRematch,
+  onNextChallenger,
   onReturnForge,
   onChallengeFriend,
   onMainMenu,
@@ -87,6 +92,7 @@ export const ResultsScreen: React.FC<Props> = ({
       : []),
     `TIME: ${summary.durationSeconds} SECONDS`,
     `HIGHEST COMBO: ${Math.max(summary.p1HighestCombo, summary.p2HighestCombo)} HITS`,
+    `WIN STREAK: ${winStreak}`,
     '',
     'THE ARENA HAS A NEW LEGEND.',
   ].join('\n');
@@ -114,12 +120,15 @@ export const ResultsScreen: React.FC<Props> = ({
 
   return (
     <div className="cf-viewport">
-      <div className="cf-viewport-scroll cf-results-wrap" style={{ maxWidth: 960, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-        <div className="cf-panel cf-panel-gold cf-results-banner" style={{ padding: 24, textAlign: 'center' }}>
+      <div className="cf-viewport-scroll cf-results-wrap" style={{ maxWidth: 960, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="cf-panel cf-panel-gold cf-results-banner" style={{ padding: 20, textAlign: 'center' }}>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
             <Trophy size={22} color={p1Won ? '#ffd166' : '#ff1e56'} />
             <span className="cf-tag cf-tag-gold">
               {isDraw ? 'DRAW MATCH' : p1Won ? 'VICTORY!' : 'DEFEAT'}
+            </span>
+            <span className="cf-streak-pill" style={{ padding: '3px 11px', fontSize: '0.76rem' }}>
+              🔥 STREAK: {winStreak}
             </span>
             {campaign && (
               <span
@@ -147,6 +156,64 @@ export const ResultsScreen: React.FC<Props> = ({
           <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
             {ARENAS[summary.arena].name} • Duration: <strong style={{ color: '#fff' }}>{summary.durationSeconds}s</strong> • Highest Combo: <strong style={{ color: 'var(--gold)' }}>{winnerCombo} hits</strong>
           </div>
+        </div>
+
+        {/* Front-and-center "One More Match" instant retention bar */}
+        <div
+          className="cf-panel"
+          style={{
+            padding: '14px 18px',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            borderColor: 'rgba(255, 209, 102, 0.5)',
+            background: 'linear-gradient(135deg, rgba(255, 107, 0, 0.14), rgba(0, 240, 255, 0.08))',
+          }}
+        >
+          <div className="cf-streak-pill">
+            🔥 STREAK: {winStreak}
+          </div>
+          {campaign ? (
+            <>
+              {p1Won && !campaign.isFinalVictory && onCampaignContinue && (
+                <button className="cf-btn cf-btn-gold" style={{ padding: '12px 22px', fontSize: '0.92rem' }} onClick={onCampaignContinue}>
+                  <ChevronRight size={17} /> Continue — Stage {campaign.stageIndex + 2}
+                </button>
+              )}
+              {p1Won && campaign.isFinalVictory && onCampaignLadder && (
+                <button className="cf-btn cf-btn-gold" style={{ padding: '12px 22px', fontSize: '0.92rem' }} onClick={onCampaignLadder}>
+                  <Trophy size={17} /> Campaign Conquered — View Ladder
+                </button>
+              )}
+              {!p1Won && onCampaignRetry && (
+                <button className="cf-btn cf-btn-gold" style={{ padding: '12px 22px', fontSize: '0.92rem' }} onClick={onCampaignRetry}>
+                  <RotateCcw size={17} /> Retry Stage {campaign.stageIndex + 1}
+                </button>
+              )}
+              <button className="cf-btn cf-btn-primary" style={{ padding: '12px 22px', fontSize: '0.92rem' }} onClick={onNextChallenger}>
+                <Dices size={17} /> NEXT CHALLENGER (RANDOM BUILD)
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="cf-btn cf-btn-gold"
+                style={{ padding: '12px 24px', fontSize: '0.94rem' }}
+                onClick={onRematch}
+              >
+                <RotateCcw size={17} /> REMATCH
+              </button>
+              <button
+                className="cf-btn cf-btn-primary"
+                style={{ padding: '12px 24px', fontSize: '0.94rem' }}
+                onClick={onNextChallenger}
+              >
+                <Dices size={17} /> NEXT CHALLENGER (RANDOM BUILD)
+              </button>
+            </>
+          )}
         </div>
 
         <div className="cf-results-cards" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
@@ -238,61 +305,25 @@ export const ResultsScreen: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Action Buttons */}
-        {campaign ? (
-          <div className="cf-results-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
-            {p1Won && !campaign.isFinalVictory && onCampaignContinue && (
-              <button className="cf-btn cf-btn-gold" onClick={onCampaignContinue}>
-                <ChevronRight size={16} /> Continue — Stage {campaign.stageIndex + 2}
-              </button>
-            )}
-            {p1Won && campaign.isFinalVictory && onCampaignLadder && (
-              <button className="cf-btn cf-btn-gold" onClick={onCampaignLadder}>
-                <Trophy size={16} /> Campaign Conquered — View Ladder
-              </button>
-            )}
-            {!p1Won && onCampaignRetry && (
-              <button className="cf-btn cf-btn-gold" onClick={onCampaignRetry}>
-                <RotateCcw size={16} /> Retry Stage {campaign.stageIndex + 1}
-              </button>
-            )}
-            <button className="cf-btn cf-btn-primary" onClick={onReturnForge}>
-              <Hammer size={16} /> Return to Forge
-            </button>
-            <button className="cf-btn" onClick={handleShareReport}>
-              {copiedReport ? <Check size={16} /> : <Share2 size={16} />}
-              {copiedReport ? 'Report Copied!' : 'Share Battle Report'}
-            </button>
-            <button className="cf-btn" onClick={() => setShowCard(true)}>
-              <CreditCard size={16} /> Identity Card
-            </button>
-            <button className="cf-btn cf-btn-ghost" onClick={onMainMenu}>
-              <Home size={16} /> Main Menu
-            </button>
-          </div>
-        ) : (
-          <div className="cf-results-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
-            <button className="cf-btn cf-btn-gold" onClick={onRematch}>
-              <RotateCcw size={16} /> Rematch
-            </button>
-            <button className="cf-btn cf-btn-primary" onClick={onReturnForge}>
-              <Hammer size={16} /> Return to Forge
-            </button>
-            <button className="cf-btn" onClick={onChallengeFriend}>
-              <Share2 size={16} /> Challenge a Friend
-            </button>
-            <button className="cf-btn" onClick={handleShareReport}>
-              {copiedReport ? <Check size={16} /> : <Share2 size={16} />}
-              {copiedReport ? 'Report Copied!' : 'Share Battle Report'}
-            </button>
-            <button className="cf-btn" onClick={() => setShowCard(true)}>
-              <CreditCard size={16} /> Identity Card
-            </button>
-            <button className="cf-btn cf-btn-ghost" onClick={onMainMenu}>
-              <Home size={16} /> Main Menu
-            </button>
-          </div>
-        )}
+        {/* Secondary Actions */}
+        <div className="cf-results-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+          <button className="cf-btn cf-btn-ghost" onClick={onReturnForge}>
+            <Hammer size={16} /> Return to Forge
+          </button>
+          <button className="cf-btn" onClick={onChallengeFriend}>
+            <Share2 size={16} /> Challenge a Friend
+          </button>
+          <button className="cf-btn" onClick={handleShareReport}>
+            {copiedReport ? <Check size={16} /> : <Share2 size={16} />}
+            {copiedReport ? 'Report Copied!' : 'Share Battle Report'}
+          </button>
+          <button className="cf-btn" onClick={() => setShowCard(true)}>
+            <CreditCard size={16} /> Identity Card
+          </button>
+          <button className="cf-btn cf-btn-ghost" onClick={onMainMenu}>
+            <Home size={16} /> Main Menu
+          </button>
+        </div>
       </div>
 
       {showCard && (

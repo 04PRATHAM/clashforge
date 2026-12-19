@@ -54,6 +54,8 @@ const KEYS = {
   SETTINGS: 'clashforge_settings_v1',
   DAILY_RECORDS: 'clashforge_daily_records_v1',
   ONBOARDING: 'clashforge_onboarding_v2', // v2: flag only set after completing the flow
+  FIRST_MATCH_HINT: 'clashforge_first_match_hint_v1',
+  WIN_STREAK: 'clashforge_win_streak_v1',
   CAMPAIGN: 'clashforge_campaign_v1', // v1: { version: 1, completedCount }
   DAILY_LEADERBOARD: 'clashforge_daily_leaderboard_v1',
 };
@@ -125,6 +127,45 @@ export function markOnboardingSeen(): void {
   } catch {
     // ignore
   }
+}
+
+export function hasSeenFirstMatchHint(): boolean {
+  try {
+    return localStorage.getItem(KEYS.FIRST_MATCH_HINT) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markFirstMatchHintSeen(): void {
+  try {
+    localStorage.setItem(KEYS.FIRST_MATCH_HINT, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadWinStreak(): number {
+  try {
+    const raw = localStorage.getItem(KEYS.WIN_STREAK);
+    if (!raw) return 0;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+  } catch {
+    // ignore
+  }
+  return 0;
+}
+
+export function recordMatchStreak(winnerSide: 'p1' | 'p2' | 'draw'): number {
+  const current = loadWinStreak();
+  const next = winnerSide === 'p1' ? current + 1 : winnerSide === 'p2' ? 0 : current;
+  try {
+    localStorage.setItem(KEYS.WIN_STREAK, String(next));
+  } catch {
+    // ignore
+  }
+  return next;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -347,6 +388,8 @@ export function clearAllLocalData(): void {
     localStorage.removeItem(KEYS.SETTINGS);
     localStorage.removeItem(KEYS.DAILY_RECORDS);
     localStorage.removeItem(KEYS.ONBOARDING);
+    localStorage.removeItem(KEYS.FIRST_MATCH_HINT);
+    localStorage.removeItem(KEYS.WIN_STREAK);
     localStorage.removeItem(KEYS.CAMPAIGN);
     localStorage.removeItem(KEYS.DAILY_LEADERBOARD);
   } catch {

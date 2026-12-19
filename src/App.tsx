@@ -19,8 +19,10 @@ import {
   getCampaignEncounter,
   getCampaignEncounterByIndex,
 } from './data/campaign';
+import { STARTER_PRESETS } from './data/presets';
 import { ROLES } from './data/roles';
 import { WEAPONS } from './data/weapons';
+import { generateRandomFighter } from './utils/randomizer';
 import {
   ArenaId,
   DailyRiftRecord,
@@ -41,13 +43,14 @@ import {
   clearAllLocalData,
   decodeDailyLeaderboard,
   deleteSavedFighter,
-  hasSeenOnboarding,
   loadActiveFighter,
   loadCampaignProgress,
   loadSavedFighters,
   loadSettings,
+  loadWinStreak,
   markOnboardingSeen,
   recordDailyResult,
+  recordMatchStreak,
   saveActiveFighter,
   saveFightersList,
   saveSettings,
@@ -81,17 +84,16 @@ export const App: React.FC = () => {
 
   const [matchConfig, setMatchConfig] = useState<ActiveMatchConfig | null>(null);
   const [lastSummary, setLastSummary] = useState<MatchSummary | null>(null);
+  const [winStreak, setWinStreak] = useState<number>(() => loadWinStreak());
 
   // Campaign: locally persisted ladder progress (selection lives in matchConfig)
   const [campaignProgress, setCampaignProgress] = useState<number>(
     () => loadCampaignProgress().completedCount
   );
 
-  // First-run guide: only for brand-new players (challenge/daily links jump straight into the flow)
-  const [showGuide, setShowGuide] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return !readChallengeTokenFromUrl() && !params.get('dr') && !hasSeenOnboarding();
-  });
+  // Never block new visitors with a multi-step modal on load; players jump
+  // straight into Quick Fight in 1 click and see an unobtrusive in-match hint.
+  const [showGuide, setShowGuide] = useState(false);
 
   // Decode incoming ?c= challenge or ?dr= daily record URL parameter once on mount
   useEffect(() => {
@@ -148,9 +150,37 @@ export const App: React.FC = () => {
   }, []);
 
   const startMatch = useCallback((cfg: ActiveMatchConfig) => {
+    markOnboardingSeen();
     setMatchConfig(cfg);
     setScreen('battle');
   }, []);
+
+  const startInstantQuickFight = useCallback(() => {
+    const rival =
+      STARTER_PRESETS.find((p) => p.id !== activeFighter.id) ?? generateRandomFighter();
+    startMatch({
+      mode: 'quick',
+      arenaId: 'cyber_rooftop',
+      difficulty: settings.defaultDifficulty,
+      p1Build: activeFighter,
+      p2Build: rival,
+    });
+  }, [activeFighter, settings.defaultDifficulty, startMatch]);
+
+  const startNextChallengerMatch = useCallback(() => {
+    const p1 = matchConfig?.p1Build ?? activeFighter;
+    const arenas: ArenaId[] = ['cyber_rooftop', 'mythic_temple', 'shattered_spire'];
+    const currentArena = matchConfig?.arenaId ?? 'cyber_rooftop';
+    const nextArena =
+      arenas[(arenas.indexOf(currentArena) + 1) % arenas.length] ?? 'cyber_rooftop';
+    startMatch({
+      mode: 'quick',
+      arenaId: nextArena,
+      difficulty: matchConfig?.difficulty ?? settings.defaultDifficulty,
+      p1Build: p1,
+      p2Build: generateRandomFighter(),
+    });
+  }, [activeFighter, matchConfig, settings.defaultDifficulty, startMatch]);
 
   const startCampaignMatch = useCallback(
     (encounter: CampaignEncounter) => {
@@ -185,6 +215,8 @@ export const App: React.FC = () => {
           setCampaignProgress(save.completedCount);
         }
       }
+      const nextStreak = recordMatchStreak(summary.winnerSide);
+      setWinStreak(nextStreak);
       setLastSummary(finalSummary);
       setScreen('results');
     },
@@ -257,9 +289,11 @@ export const App: React.FC = () => {
         <MainMenuScreen
           activeFighter={activeFighter}
           soundEnabled={settings.soundEnabled}
+          winStreak={winStreak}
           onToggleSound={() =>
             handleUpdateSettings({ ...settings, soundEnabled: !settings.soundEnabled })
           }
+          onInstantQuickFight={startInstantQuickFight}
           onNavigate={(next) => setScreen(next)}
         />
       )}
@@ -405,7 +439,8 @@ export const App: React.FC = () => {
             setActiveFighter(freshFighters[0]);
             setSettings(freshSettings);
             setCampaignProgress(loadCampaignProgress().completedCount);
-            setShowGuide(true); // wiped onboarding flag → show the guide again
+            setWinStreak(0);
+            setShowGuide(false);
           }}
           onBack={() => setScreen('menu')}
         />
@@ -443,10 +478,12 @@ export const App: React.FC = () => {
       {screen === 'results' && lastSummary && (
         <ResultsScreen
           summary={lastSummary}
+          winStreak={winStreak}
           campaign={campaignResultInfo}
           onRematch={() => {
             if (matchConfig) startMatch({ ...matchConfig });
           }}
+          onNextChallenger={startNextChallengerMatch}
           onReturnForge={() => setScreen('forge')}
           onChallengeFriend={() => {
             setIncomingChallenger(null);
