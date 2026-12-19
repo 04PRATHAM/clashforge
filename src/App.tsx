@@ -49,6 +49,7 @@ import {
   clearAllLocalData,
   decodeDailyLeaderboard,
   deleteSavedFighter,
+  hasSeenOnboarding,
   loadActiveFighter,
   loadCampaignProgress,
   loadSavedFighters,
@@ -101,9 +102,11 @@ export const App: React.FC = () => {
     () => loadCampaignProgress().completedCount
   );
 
-  // Never block new visitors with a multi-step modal on load; players jump
-  // straight into Quick Fight in 1 click and see an unobtrusive in-match hint.
-  const [showGuide, setShowGuide] = useState(false);
+  // First-run guide: only for brand-new players (challenge/daily links jump straight into the flow)
+  const [showGuide, setShowGuide] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return !readChallengeTokenFromUrl() && !params.get('dr') && !hasSeenOnboarding();
+  });
 
   // Decode incoming ?c= challenge or ?dr= daily record URL parameter once on mount
   useEffect(() => {
@@ -475,7 +478,7 @@ export const App: React.FC = () => {
             setSettings(freshSettings);
             setCampaignProgress(loadCampaignProgress().completedCount);
             setWinStreak(0);
-            setShowGuide(false);
+            setShowGuide(true); // wiped onboarding flag -> show the guide again
           }}
           onBack={() => setScreen('menu')}
         />

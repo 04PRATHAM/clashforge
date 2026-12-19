@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#06070b" />
+    <title>CLASHFORGE: ASTRA & CYBER</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #05060a;
+        color: #f8fafc;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      .cf-boot-loader {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background:
+          radial-gradient(circle at 50% 40%, rgba(0, 240, 255, 0.1), transparent 52%),
+          linear-gradient(180deg, #040509 0%, #070a12 100%);
+        padding: 24px;
+        text-align: center;
+      }
+      .cf-boot-title {
+        font-size: clamp(1.75rem, 5vw, 2.75rem);
+        font-weight: 900;
+        letter-spacing: 0.12em;
+        background: linear-gradient(95deg, #ffffff 0%, #00f0ff 48%, #ffd166 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .cf-boot-status {
+        font-size: 0.78rem;
+        font-weight: 800;
+        letter-spacing: 0.24em;
+        color: #00f0ff;
+      }
+      .cf-boot-track {
+        width: min(320px, 78vw);
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.9);
+        border: 1px solid rgba(0, 240, 255, 0.35);
+        overflow: hidden;
+        box-shadow: 0 0 18px rgba(0, 240, 255, 0.18);
+      }
+      .cf-boot-bar {
+        width: 48%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #00f0ff, #ffd166, #ff6b00);
+        animation: cfBootSweep 1.1s ease-in-out infinite alternate;
+      }
+      @keyframes cfBootSweep {
+        0% { transform: translateX(-18%); width: 38%; }
+        100% { transform: translateX(130%); width: 58%; }
+      }
+    </style>
+    <script async src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
+    <script type="module" crossorigin src="./assets/index-CaOI4vTa.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/three-BvsNCYDf.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-DssXMfwI.css">
+  </head>
+  <body>
+    <div id="root">
+      <div class="cf-boot-loader" role="status" aria-live="polite">
+        <div class="cf-boot-title">CLASHFORGE</div>
+        <div class="cf-boot-track"><div class="cf-boot-bar"></div></div>
+        <div class="cf-boot-status">IGNITING ARENA...</div>
+      </div>
+    </div>
+  </body>
+</html>

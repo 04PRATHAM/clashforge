@@ -16,33 +16,35 @@ interface Props {
   rightFighter?: FighterBuild;
 }
 
-// Track first user interaction globally so heavy 3D menu backdrop + PMREM
-// initialization never blocks initial page load, while resuming immediately on re-visits.
-let menuBackdropUnlocked = false;
+// Defer heavy WebGL/PMREM initialization until right after the first menu UI paint
+// so the title & CTA render immediately, then fade in the live 3D arena automatically.
+let menuBackdropBooted = false;
 
 export const MenuBackdropCanvas: React.FC<Props> = ({
   leftFighter = STARTER_PRESETS[0],
   rightFighter = STARTER_PRESETS[1],
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [interactiveReady, setInteractiveReady] = useState(menuBackdropUnlocked);
+  const [sceneReady, setSceneReady] = useState(menuBackdropBooted);
 
   useEffect(() => {
-    if (interactiveReady) return;
-    const onInteract = () => {
-      menuBackdropUnlocked = true;
-      setInteractiveReady(true);
-    };
-    window.addEventListener('pointerdown', onInteract, { once: true, passive: true });
-    window.addEventListener('keydown', onInteract, { once: true, passive: true });
+    if (sceneReady) return;
+    let rafId = 0;
+    let timerId = 0;
+    rafId = requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        menuBackdropBooted = true;
+        setSceneReady(true);
+      }, 60);
+    });
     return () => {
-      window.removeEventListener('pointerdown', onInteract);
-      window.removeEventListener('keydown', onInteract);
+      cancelAnimationFrame(rafId);
+      clearTimeout(timerId);
     };
-  }, [interactiveReady]);
+  }, [sceneReady]);
 
   useEffect(() => {
-    if (!interactiveReady) return;
+    if (!sceneReady) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -153,7 +155,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
       composer?.dispose();
       renderer?.dispose();
     }
-  }, [interactiveReady, leftFighter, rightFighter]);
+  }, [sceneReady, leftFighter, rightFighter]);
 
   return (
     <div
@@ -174,7 +176,7 @@ export const MenuBackdropCanvas: React.FC<Props> = ({
           width: '100%',
           height: '100%',
           objectFit: 'cover',
-          opacity: interactiveReady ? 0.94 : 0,
+          opacity: sceneReady ? 0.94 : 0,
           transition: 'opacity 0.45s ease',
         }}
       />
