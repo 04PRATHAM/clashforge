@@ -37,7 +37,13 @@ import {
   decodeFighterBuild,
   readChallengeTokenFromUrl,
 } from './utils/buildEncoder';
-import { cgGameplayStart, cgGameplayStop } from './utils/crazyGames';
+import {
+  cgGameplayStart,
+  cgGameplayStop,
+  cgHappytime,
+  cgLoadingStop,
+  onCrazyGamesMuteChange,
+} from './utils/crazyGames';
 import {
   advanceCampaignProgress,
   clearAllLocalData,
@@ -85,6 +91,10 @@ export const App: React.FC = () => {
   const [matchConfig, setMatchConfig] = useState<ActiveMatchConfig | null>(null);
   const [lastSummary, setLastSummary] = useState<MatchSummary | null>(null);
   const [winStreak, setWinStreak] = useState<number>(() => loadWinStreak());
+  const [cgMuted, setCgMuted] = useState(false);
+
+  const isVercelHost =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('vercel.app');
 
   // Campaign: locally persisted ladder progress (selection lives in matchConfig)
   const [campaignProgress, setCampaignProgress] = useState<number>(
@@ -120,10 +130,32 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Sync audio configuration
+  // Sync audio configuration (honors CrazyGames platform muteAudio setting)
   useEffect(() => {
-    audioEngine.configure(settings.soundEnabled, settings.volume);
-  }, [settings.soundEnabled, settings.volume]);
+    audioEngine.configure(settings.soundEnabled && !cgMuted, settings.volume);
+  }, [settings.soundEnabled, settings.volume, cgMuted]);
+
+  // CrazyGames QA: signal loading complete on mount, sync platform mute,
+  // and prevent Space/Arrow keys from scrolling the host page anywhere in the app.
+  useEffect(() => {
+    cgLoadingStop();
+    onCrazyGamesMuteChange((muted) => setCgMuted(muted));
+    const preventPageScroll = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (
+        e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', preventPageScroll, { passive: false });
+    return () => window.removeEventListener('keydown', preventPageScroll);
+  }, []);
 
   // CrazyGames gameplay lifecycle: active only during real combat
   // (Arena / Daily Rift / Challenge / Campaign matches and the Training Dojo)
@@ -213,6 +245,9 @@ export const App: React.FC = () => {
         if (enc) {
           const save = advanceCampaignProgress(enc.index);
           setCampaignProgress(save.completedCount);
+          if (enc.index === CAMPAIGN_ENCOUNTERS.length - 1) {
+            cgHappytime();
+          }
         }
       }
       const nextStreak = recordMatchStreak(summary.winnerSide);
@@ -268,7 +303,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="cf-app">
-      <Analytics />
+      {isVercelHost && <Analytics />}
 
       {showGuide && (
         <FirstRunGuide

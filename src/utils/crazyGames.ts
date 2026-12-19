@@ -2,18 +2,25 @@
  * CrazyGames HTML5 SDK v3 — environment-aware, fail-safe wrapper.
  *
  * The SDK script loads async from index.html on every domain. Only inside
- * CrazyGames ('crazygames' / 'local') do gameplay lifecycle calls and the
+ * CrazyGames ('crazygames' / 'local') do game lifecycle calls and the
  * outbound-link guard activate; on Vercel, itch.io (environment 'disabled')
  * or when the SDK is absent every helper is a silent no-op that never throws.
  */
 
+interface CrazyGamesGameModule {
+  sdkGameLoadingStart?: () => void;
+  sdkGameLoadingStop?: () => void;
+  gameplayStart?: () => void;
+  gameplayStop?: () => void;
+  happytime?: () => void;
+  settings?: { muteAudio?: boolean };
+  addSettingsChangeListener?: (cb: (settings: { muteAudio?: boolean }) => void) => void;
+}
+
 interface CrazyGamesSdk {
   init(): Promise<void>;
   environment?: string;
-  gameplay?: {
-    start(): void;
-    stop(): void;
-  };
+  game?: CrazyGamesGameModule;
 }
 
 declare global {
@@ -24,8 +31,11 @@ declare global {
 
 let sdkReady = false;
 let gameplayActive = false;
+let loadingStarted = false;
+let loadingStopped = false;
 let pendingGameplay: 'start' | 'stop' | null = null;
 let initPromise: Promise<void> | null = null;
+let muteChangeCb: ((muted: boolean) => void) | null = null;
 const LINK_GUARD_STYLE_ID = 'cg-hide-outbound-links';
 
 export function isCrazyGamesEnv(): boolean {
@@ -37,6 +47,18 @@ export function isCrazyGamesEnv(): boolean {
   }
 }
 
+export function onCrazyGamesMuteChange(cb: (muted: boolean) => void): void {
+  muteChangeCb = cb;
+  try {
+    if (sdkReady && isCrazyGamesEnv()) {
+      const muted = window.CrazyGames?.SDK?.game?.settings?.muteAudio;
+      if (typeof muted === 'boolean') cb(muted);
+    }
+  } catch {
+    // never throw
+  }
+}
+
 export function initCrazyGames(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
@@ -45,6 +67,25 @@ export function initCrazyGames(): Promise<void> {
         if (!sdk) return;
         await sdk.init();
         sdkReady = true;
+        if (!isCrazyGamesEnv()) return;
+
+        if (!loadingStarted) {
+          loadingStarted = true;
+          sdk.game?.sdkGameLoadingStart?.();
+        }
+        if (loadingStopped) {
+          sdk.game?.sdkGameLoadingStop?.();
+        }
+
+        if (typeof sdk.game?.settings?.muteAudio === 'boolean') {
+          muteChangeCb?.(sdk.game.settings.muteAudio);
+        }
+        sdk.game?.addSettingsChangeListener?.((s) => {
+          if (typeof s?.muteAudio === 'boolean') {
+            muteChangeCb?.(s.muteAudio);
+          }
+        });
+
         const pending = pendingGameplay;
         pendingGameplay = null;
         if (pending === 'start') cgGameplayStart();
@@ -58,6 +99,20 @@ export function initCrazyGames(): Promise<void> {
   return initPromise;
 }
 
+export function cgLoadingStop(): void {
+  loadingStopped = true;
+  try {
+    if (!sdkReady || !isCrazyGamesEnv()) return;
+    if (!loadingStarted) {
+      loadingStarted = true;
+      window.CrazyGames?.SDK?.game?.sdkGameLoadingStart?.();
+    }
+    window.CrazyGames?.SDK?.game?.sdkGameLoadingStop?.();
+  } catch {
+    // never throw
+  }
+}
+
 export function cgGameplayStart(): void {
   try {
     if (!sdkReady) {
@@ -65,7 +120,7 @@ export function cgGameplayStart(): void {
       return;
     }
     if (!isCrazyGamesEnv() || gameplayActive) return;
-    window.CrazyGames?.SDK?.gameplay?.start();
+    window.CrazyGames?.SDK?.game?.gameplayStart?.();
     gameplayActive = true;
   } catch {
     // never throw
@@ -79,8 +134,17 @@ export function cgGameplayStop(): void {
       return;
     }
     if (!isCrazyGamesEnv() || !gameplayActive) return;
-    window.CrazyGames?.SDK?.gameplay?.stop();
+    window.CrazyGames?.SDK?.game?.gameplayStop?.();
     gameplayActive = false;
+  } catch {
+    // never throw
+  }
+}
+
+export function cgHappytime(): void {
+  try {
+    if (!sdkReady || !isCrazyGamesEnv()) return;
+    window.CrazyGames?.SDK?.game?.happytime?.();
   } catch {
     // never throw
   }
